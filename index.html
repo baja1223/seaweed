@@ -7,117 +7,157 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <header>
-    <h1>PulsePlay</h1>
-    <div>
-      <span id="authStatus" role="status">Watching as guest</span>
-      <button id="logout" type="button" hidden>Sign out</button>
+  <header class="topbar">
+    <a class="brand" href="/">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="currentColor" />
+        <path d="M13 9.5v13l11-6.5-11-6.5z" fill="#fff" />
+      </svg>
+      <span>PulsePlay</span>
+    </a>
+    <div class="top-actions">
+      <button id="goLiveOpen" class="primary" type="button">Go live</button>
+      <button id="chatToggle" class="ghost chat-toggle" type="button" aria-expanded="false" aria-controls="chatPanel">Chat</button>
+      <span id="authStatus" class="who" role="status">Watching as guest</span>
+      <button id="signInOpen" class="secondary" type="button">Sign in</button>
+      <button id="logout" class="ghost" type="button" hidden>Sign out</button>
     </div>
   </header>
 
-  <main class="grid">
-    <section class="player" aria-labelledby="watchHeading">
-      <h2 id="watchHeading">Watch live</h2>
-      <video id="video" controls autoplay muted playsinline aria-label="Live stream player"></video>
-      <p id="playerStatus" role="status">Looking for streams…</p>
-      <p id="standbyCredit" hidden></p>
-      <div class="stream-controls">
-        <button id="nextClip" type="button" hidden>Next clip</button>
-        <button id="refreshStreams" type="button">Refresh streams</button>
-      </div>
-      <ul id="streamsList"></ul>
-      <div id="clipControls" class="stream-controls" hidden>
-        <button id="clip30" type="button">Clip last 30s</button>
-        <button id="clip60" type="button">Clip last 60s</button>
-      </div>
-      <form id="vodClip" class="stream-controls" hidden>
-        <label>Start (seconds) <input id="clipStart" type="number" min="0" step="1" value="0" /></label>
-        <label>End (seconds) <input id="clipEnd" type="number" min="1" step="1" value="15" /></label>
-        <button id="makeClip" type="submit">Make clip</button>
-      </form>
-      <p id="clipStatus" role="status"></p>
-
-      <section id="pastStreams" aria-labelledby="pastHeading">
-        <h2 id="pastHeading">Past streams</h2>
-        <ul id="recordingsList"></ul>
-      </section>
-      <section id="savedClips" aria-labelledby="clipsHeading">
-        <h2 id="clipsHeading">Clips</h2>
-        <p class="hint">A signed-in viewer can save up to 60 seconds. The link plays for anyone. Delete removes your own clip.</p>
-        <ul id="clipsList"></ul>
-      </section>
-
-      <section id="studio" hidden aria-labelledby="studioHeading">
-        <h2 id="studioHeading">Go live</h2>
-        <form id="studioForm">
-          <label>Stream title <input name="title" maxlength="120" required placeholder="My stream" /></label>
-          <label>Camera <select id="cameraSelect"></select></label>
-          <label>Microphone <select id="micSelect"></select></label>
-          <div class="stream-controls">
-            <button type="button" id="previewBtn">Allow camera and microphone</button>
-            <button type="button" id="muteBtn" hidden>Mute</button>
-            <button type="button" id="cameraOffBtn" hidden>Camera off</button>
-            <label class="checkbox"><input id="recordBroadcast" type="checkbox" checked /> Record</label>
-            <button type="submit" id="goLiveBtn" disabled>Start streaming</button>
-            <button type="button" id="stopCaptureBtn" disabled>Stop streaming</button>
+  <div class="shell">
+    <main class="stage">
+      <section class="player" aria-labelledby="watchHeading">
+        <div class="frame">
+          <span id="liveBadge" class="badge standby">Standby</span>
+          <video id="video" controls autoplay muted playsinline aria-label="Live stream player"></video>
+        </div>
+        <div class="player-meta">
+          <div class="player-copy">
+            <h1 id="watchHeading">Watch live</h1>
+            <p id="playerStatus" role="status">Looking for streams…</p>
+            <p id="standbyCredit" class="credit" hidden></p>
           </div>
+          <div class="stream-controls">
+            <button id="nextClip" class="secondary" type="button" hidden>Next clip</button>
+            <button id="refreshStreams" class="ghost" type="button">Refresh streams</button>
+          </div>
+        </div>
+
+        <section id="liveNow" aria-label="Live now">
+          <ul id="streamsList"></ul>
+        </section>
+
+        <div id="clipControls" class="stream-controls clip-bar" hidden>
+          <button id="clip30" class="secondary" type="button">Clip last 30s</button>
+          <button id="clip60" class="secondary" type="button">Clip last 60s</button>
+        </div>
+        <form id="vodClip" class="stream-controls clip-bar" hidden>
+          <label>Start (seconds) <input id="clipStart" type="number" min="0" step="1" value="0" /></label>
+          <label>End (seconds) <input id="clipEnd" type="number" min="1" step="1" value="15" /></label>
+          <button id="makeClip" class="primary" type="submit">Make clip</button>
         </form>
-        <video id="previewVideo" aria-label="Local preview" muted autoplay playsinline hidden></video>
-        <p id="studioStatus" role="status"></p>
-        <p class="hint">The button asks the browser for the camera and microphone. If it never asks, on a Mac open System Settings, Privacy &amp; Security, then Camera and Microphone, and allow Safari or Chrome.</p>
-        <div id="studioBroadcasts"></div>
+        <p id="clipStatus" class="hint" role="status"></p>
       </section>
+
+      <section id="pastStreams" class="catalog-block" aria-labelledby="pastHeading">
+        <div class="block-head">
+          <h2 id="pastHeading">Past streams</h2>
+        </div>
+        <ul id="recordingsList" class="catalog"></ul>
+      </section>
+
+      <section id="savedClips" class="catalog-block" aria-labelledby="clipsHeading">
+        <div class="block-head">
+          <h2 id="clipsHeading">Clips</h2>
+          <p class="hint">A signed-in viewer can save up to 60 seconds. The link plays for anyone. Delete removes your own clip.</p>
+        </div>
+        <ul id="clipsList" class="catalog"></ul>
+      </section>
+    </main>
+
+    <aside id="chatPanel" class="chat-rail" aria-labelledby="chatHeading">
+      <header class="rail-head">
+        <h2 id="chatHeading">Chat</h2>
+        <button id="closeChat" class="ghost chat-toggle" type="button">Close</button>
+      </header>
+      <p id="chatStatus" class="hint" role="status">Sign in to join chat.</p>
+      <button id="chatSignIn" class="secondary" type="button">Sign in to chat</button>
+      <form id="joinForm" class="chat-header" hidden>
+        <label>Room <input id="room" value="lobby" required /></label>
+        <button class="secondary" type="submit">Join room</button>
+      </form>
+      <div id="history" class="chat-body" role="log" aria-label="Chat history"></div>
+      <form id="sendForm" class="chat-input" hidden>
+        <label class="grow">Message <input id="msg" maxlength="1000" required placeholder="Send a message" /></label>
+        <button class="primary" type="submit">Send</button>
+      </form>
+    </aside>
+  </div>
+
+  <div id="account" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="accountHeading">
+      <div class="modal-head">
+        <h2 id="accountHeading">Your account</h2>
+        <button id="closeAccount" class="ghost" type="button">Close</button>
+      </div>
+      <details id="signIn" open>
+        <summary>Sign in</summary>
+        <form id="loginForm">
+          <label>Username or email <input name="emailOrUsername" autocomplete="username" required /></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+          <button class="primary" type="submit">Sign in</button>
+        </form>
+      </details>
+      <details id="signUp">
+        <summary>Create account</summary>
+        <form id="registerForm">
+          <label>Username <input name="username" autocomplete="username" minlength="3" maxlength="32" required /></label>
+          <label>Email <input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
+          <label>Password <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required /></label>
+          <button class="primary" type="submit">Create account</button>
+        </form>
+      </details>
+      <p id="accountStatus" class="hint" role="status"></p>
+    </div>
+  </div>
+
+  <div id="studio" class="drawer" hidden>
+    <button id="closeStudio" class="backdrop" type="button" aria-label="Close go live"></button>
+    <div class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="studioHeading">
+      <div class="modal-head">
+        <h2 id="studioHeading">Go live</h2>
+        <button id="closeStudioBtn" class="ghost" type="button">Close</button>
+      </div>
+      <form id="studioForm">
+        <label>Stream title <input name="title" maxlength="120" required placeholder="My stream" /></label>
+        <label>Camera <select id="cameraSelect"></select></label>
+        <label>Microphone <select id="micSelect"></select></label>
+        <div class="stream-controls">
+          <button type="button" id="previewBtn" class="secondary">Allow camera and microphone</button>
+          <button type="button" id="muteBtn" class="ghost" hidden>Mute</button>
+          <button type="button" id="cameraOffBtn" class="ghost" hidden>Camera off</button>
+          <label class="checkbox"><input id="recordBroadcast" type="checkbox" checked /> Record</label>
+          <button type="submit" id="goLiveBtn" class="primary" disabled>Start streaming</button>
+          <button type="button" id="stopCaptureBtn" class="danger" disabled>Stop streaming</button>
+        </div>
+      </form>
+      <video id="previewVideo" aria-label="Local preview" muted autoplay playsinline hidden></video>
+      <p id="studioStatus" class="hint" role="status"></p>
+      <p class="hint">The button asks the browser for the camera and microphone. If it never asks, on a Mac open System Settings, Privacy &amp; Security, then Camera and Microphone, and allow Safari or Chrome.</p>
+      <div id="studioBroadcasts" class="stack"></div>
 
       <section id="operator" hidden aria-labelledby="operatorHeading">
         <h2 id="operatorHeading">Operator controls</h2>
-        <form id="startForm" class="stream-controls">
+        <form id="startForm" class="stack">
           <label>Stream title <input name="title" maxlength="120" required /></label>
           <label class="checkbox"><input id="recordObs" type="checkbox" checked /> Record</label>
-          <button type="submit">Create broadcast</button>
+          <button class="primary" type="submit">Create broadcast</button>
         </form>
-        <p id="operatorStatus" role="status"></p>
-        <div id="broadcasts"></div>
+        <p id="operatorStatus" class="hint" role="status"></p>
+        <div id="broadcasts" class="stack"></div>
       </section>
-    </section>
-
-    <aside>
-      <section id="account" class="chat" aria-labelledby="accountHeading">
-        <h2 id="accountHeading">Your account</h2>
-        <details id="signIn" open>
-          <summary>Sign in</summary>
-          <form id="loginForm">
-            <label>Username or email <input name="emailOrUsername" autocomplete="username" required /></label>
-            <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
-            <button type="submit">Sign in</button>
-          </form>
-        </details>
-        <details id="signUp">
-          <summary>Create account</summary>
-          <form id="registerForm">
-            <label>Username <input name="username" autocomplete="username" minlength="3" maxlength="32" required /></label>
-            <label>Email <input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
-            <label>Password <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required /></label>
-            <button type="submit">Create account</button>
-          </form>
-        </details>
-        <p id="accountStatus" role="status"></p>
-      </section>
-
-      <section class="chat" aria-labelledby="chatHeading">
-        <h2 id="chatHeading">Chat</h2>
-        <p id="chatStatus" role="status">Sign in to join chat.</p>
-        <form id="joinForm" class="chat-header" hidden>
-          <label>Room <input id="room" value="lobby" required /></label>
-          <button type="submit">Join room</button>
-        </form>
-        <div id="history" class="chat-body" role="log" aria-label="Chat history"></div>
-        <form id="sendForm" class="chat-input" hidden>
-          <label>Message <input id="msg" maxlength="1000" required /></label>
-          <button type="submit">Send</button>
-        </form>
-      </section>
-    </aside>
-  </main>
+    </div>
+  </div>
 
   <script src="/hls.js" defer></script>
   <script src="/index.js" type="module"></script>

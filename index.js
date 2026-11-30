@@ -57,9 +57,12 @@ async function api(path, { body, authorized = false, retry = true, method } = {}
 
 function setAccount(data) {
   session = data;
-  $("account").hidden = Boolean(session);
-  $("logout").hidden = !session;
-  $("studio").hidden = !session;
+  const signedIn = Boolean(session);
+  $("account").hidden = signedIn;
+  $("signInOpen").hidden = signedIn;
+  $("chatSignIn").hidden = signedIn;
+  $("logout").hidden = !signedIn;
+  if (!signedIn) $("studio").hidden = true;
   $("operator").hidden = !session?.user.operator;
   $("authStatus").textContent = session
     ? `Signed in as ${session.user.username}${session.user.operator ? " (operator)" : ""}`
@@ -113,6 +116,44 @@ $("logout").addEventListener("click", async () => {
   $("signIn").querySelector("summary").focus();
 });
 
+function openAccount() {
+  $("account").hidden = false;
+  $("signIn").querySelector("summary").focus();
+}
+
+$("signInOpen").addEventListener("click", openAccount);
+$("chatSignIn").addEventListener("click", openAccount);
+$("closeAccount").addEventListener("click", () => { $("account").hidden = true; });
+$("account").addEventListener("click", (event) => {
+  if (event.target === $("account")) $("account").hidden = true;
+});
+$("goLiveOpen").addEventListener("click", () => {
+  if (!session) {
+    openAccount();
+    return;
+  }
+  $("studio").hidden = false;
+  $("studioForm").elements.title.focus();
+});
+function closeStudio() {
+  $("studio").hidden = true;
+  $("goLiveOpen").focus();
+}
+$("closeStudio").addEventListener("click", closeStudio);
+$("closeStudioBtn").addEventListener("click", closeStudio);
+function setChatOpen(open) {
+  document.body.classList.toggle("chat-open", open);
+  $("chatToggle").setAttribute("aria-expanded", String(open));
+}
+$("chatToggle").addEventListener("click", () => setChatOpen(!document.body.classList.contains("chat-open")));
+$("closeChat").addEventListener("click", () => setChatOpen(false));
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (!$("studio").hidden) closeStudio();
+  else if (!$("account").hidden) $("account").hidden = true;
+  else if (document.body.classList.contains("chat-open")) setChatOpen(false);
+});
+
 function connectChat() {
   if (!session) return;
   socket?.close();
@@ -133,7 +174,12 @@ function connectChat() {
     const messages = message.type === "history" ? message.data : [message];
     for (const item of messages) {
       const line = document.createElement("div");
-      line.textContent = `${item.user?.username || "Guest"}: ${item.text}`;
+      line.className = "msg";
+      const who = document.createElement("strong");
+      who.textContent = item.user?.username || "Guest";
+      const body = document.createElement("span");
+      body.textContent = item.text;
+      line.append(who, body);
       $("history").append(line);
     }
     $("history").scrollTop = $("history").scrollHeight;
@@ -381,6 +427,26 @@ video.addEventListener("canplay", () => {
   });
 });
 
+function syncBadge() {
+  const badge = $("liveBadge");
+  let mode = "standby";
+  let label = "Standby";
+  if (holdPlayback === "recording") {
+    mode = "vod";
+    label = "Replay";
+  } else if (holdPlayback === "clip") {
+    mode = "vod";
+    label = "Clip";
+  } else if (selectedStream && !standby) {
+    mode = "live";
+    label = "Live";
+  }
+  badge.className = `badge ${mode}`;
+  badge.textContent = label;
+}
+
+new MutationObserver(syncBadge).observe($("playerStatus"), { childList: true, characterData: true, subtree: true });
+
 video.addEventListener("playing", () => {
   if (standby) {
     standbyFailures = 0;
@@ -441,6 +507,7 @@ async function refreshBroadcasts() {
     if (session !== activeSession) return;
     $("studioBroadcasts").replaceChildren(...streams.filter((stream) => stream.source === "browser").map((stream) => {
       const end = document.createElement("button");
+      end.className = "danger";
       end.textContent = `End ${stream.title}`;
       end.hidden = broadcast?.stream?.id === stream.id;
       end.addEventListener("click", async () => {
@@ -465,6 +532,7 @@ async function refreshBroadcasts() {
       instructions.textContent = `Service: Custom\nServer: rtmp://${location.hostname}:1935\nStream key: ${stream.id}?key=${stream.streamKey}`;
       credentials.append(summary, instructions);
       const end = document.createElement("button");
+      end.className = "danger";
       end.textContent = "End broadcast";
       end.addEventListener("click", async () => {
         end.disabled = true;
@@ -481,6 +549,7 @@ async function refreshBroadcasts() {
       });
       const recordBtn = document.createElement("button");
       recordBtn.type = "button";
+      recordBtn.className = "secondary";
       recordBtn.textContent = stream.record ? "Stop recording" : "Record";
       recordBtn.addEventListener("click", async () => {
         recordBtn.disabled = true;
@@ -705,6 +774,37 @@ function syncClipControls() {
   $("vodClip").hidden = !session || !currentRecording;
 }
 
+function mediaCard({ title, when, duration, onOpen, href }) {
+  const item = document.createElement("li");
+  item.className = "card";
+  const open = href ? document.createElement("a") : document.createElement("button");
+  open.className = "card-hit";
+  if (href) open.href = href;
+  else {
+    open.type = "button";
+    open.addEventListener("click", onOpen);
+  }
+  const thumb = document.createElement("span");
+  thumb.className = "thumb";
+  thumb.setAttribute("aria-hidden", "true");
+  const length = document.createElement("span");
+  length.className = "duration";
+  length.textContent = duration;
+  thumb.append(length);
+  const meta = document.createElement("span");
+  meta.className = "card-meta";
+  const name = document.createElement("span");
+  name.className = "card-title";
+  name.textContent = title;
+  const date = document.createElement("span");
+  date.className = "card-date";
+  date.textContent = when;
+  meta.append(name, date);
+  open.append(thumb, meta);
+  item.append(open);
+  return item;
+}
+
 function formatDuration(ms) {
   const total = Math.max(0, Math.round(Number(ms) / 1000));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
@@ -754,20 +854,23 @@ async function refreshLibrary() {
     const { recordings } = await recordingsResponse.json();
     const { clips: saved } = await clipsResponse.json();
     $("recordingsList").replaceChildren(...(recordings.length ? recordings : [{ empty: "No recordings yet." }]).map((recording) => {
-      const item = document.createElement("li");
       if (recording.empty) {
+        const item = document.createElement("li");
+        item.className = "empty";
         item.textContent = recording.empty;
         return item;
       }
-      const button = document.createElement("button");
-      button.type = "button";
       const when = new Date(recording.startedAt).toLocaleString();
-      button.textContent = `${recording.title} · ${when} · ${formatDuration(recording.durationMs)}`;
-      button.addEventListener("click", () => playRecording(recording));
-      item.append(button);
+      const item = mediaCard({
+        title: recording.title,
+        when,
+        duration: formatDuration(recording.durationMs),
+        onOpen: () => playRecording(recording)
+      });
       if (recording.canDelete) {
         const remove = document.createElement("button");
         remove.type = "button";
+        remove.className = "danger card-delete";
         remove.textContent = "Delete";
         remove.addEventListener("click", async () => {
           if (!window.confirm(`Delete “${recording.title}” and the clips made from it?`)) return;
@@ -787,18 +890,22 @@ async function refreshLibrary() {
       return item;
     }));
     $("clipsList").replaceChildren(...(saved.length ? saved : [{ empty: "No clips yet." }]).map((clip) => {
-      const item = document.createElement("li");
       if (clip.empty) {
+        const item = document.createElement("li");
+        item.className = "empty";
         item.textContent = clip.empty;
         return item;
       }
-      const link = document.createElement("a");
-      link.href = `/clip/${clip.id}`;
-      link.textContent = `${clip.title} · ${formatDuration(clip.durationMs)}`;
-      item.append(link);
+      const item = mediaCard({
+        title: clip.title,
+        when: clip.createdAt ? new Date(clip.createdAt).toLocaleString() : "",
+        duration: formatDuration(clip.durationMs),
+        href: `/clip/${clip.id}`
+      });
       if (clip.canDelete) {
         const remove = document.createElement("button");
         remove.type = "button";
+        remove.className = "danger card-delete";
         remove.textContent = "Delete";
         remove.addEventListener("click", async () => {
           if (!window.confirm(`Delete “${clip.title}”?`)) return;

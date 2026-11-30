@@ -230,7 +230,7 @@ async function checkPage() {
   const response = await fetch(frontendUrl);
   const html = await response.text();
   assert(response.ok, `frontend page ${response.status}`);
-  for (const marker of ["loginForm", "registerForm", "history", "goLiveBtn", "cameraSelect", "recordBroadcast", "streamsList", "recordingsList", "clipsList", "nextClip"]) {
+  for (const marker of ["loginForm", "registerForm", "history", "goLiveBtn", "goLiveOpen", "cameraSelect", "recordBroadcast", "streamsList", "recordingsList", "clipsList", "nextClip", "chatPanel", "liveBadge"]) {
     assert(html.includes(marker), `page missing ${marker}`);
   }
   assert(!html.includes("operator-local-change-me") && !html.includes("operator@example.com"), "the public page shows operator credentials");
@@ -241,6 +241,9 @@ async function checkPage() {
   assert(source.includes("/ws") && !source.includes(":4001") && !source.includes("127.0.0.1"), "page script still points at a fixed host or port");
   assert(source.includes("standby_playlist.js") && source.includes("leaveStandby") && source.includes("STANDBY_SWITCH_MS"), "standby rotation is missing from the page");
   assert(source.includes("canDelete") && source.includes("This clip was deleted.") && source.includes("window.confirm"), "delete confirmation is missing from the page");
+  const css = await fetch(`${frontendUrl}/styles.css`);
+  const cssText = await css.text();
+  assert(css.ok && cssText.includes("--accent") && cssText.includes("chat-rail") && cssText.includes("catalog"), `styles ${css.status}`);
   const playlist = await fetch(`${frontendUrl}/standby_playlist.js`);
   const playlistSource = await playlist.text();
   assert(playlist.ok && playlistSource.includes("export const STANDBY_SWITCH_MS = 9000"), `standby playlist ${playlist.status}`);

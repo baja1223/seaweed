@@ -104,7 +104,7 @@ bash scripts/doctor.sh
 | Email    | `operator@example.com`     |
 | Password | `operator-local-change-me` |
 
-Sign in with the username or the email. The page does not show this username, email, or password, and the sign-in boxes start empty. The page says **No such user** or **Wrong password** when it can tell those apart, and **Server unreachable** when auth is not running. The username and password stay in this README and in the output of `bash scripts/doctor.sh` on the computer running PulsePlay. The header shows **(operator)**. **Go live** uses the camera and microphone. **Operator controls** creates an OBS broadcast.
+Sign in with the username or the email. The page does not show this username, email, or password, and the sign-in boxes start empty. The page says **No such user** or **Wrong password** when it can tell those apart, and **Server unreachable** when auth is not running. The username and password stay in this README and in the output of `bash scripts/doctor.sh` on the computer running PulsePlay. The header shows **(operator)**. **Go live** in the top bar opens the camera and microphone panel. **Operator controls** in that same panel creates an OBS broadcast.
 
 `bash scripts/doctor.sh` (or `npm run doctor` after `npm ci`) prints your git branch, whether the containers match this checkout, the operator username the container is using, whether that user is in Mongo, and a login test against http://127.0.0.1:4173.
 
@@ -116,7 +116,7 @@ Change the password in a `.env` file before anyone else can open the site:
 | Email    | `operator@example.com`     |
 | Password | `operator-local-change-me` |
 
-Sign in with the username or the email. The header shows **(operator)**. **Go live** uses the camera and microphone. **Operator controls** creates an OBS broadcast.
+Sign in with the username or the email. The header shows **(operator)**. **Go live** in the top bar opens the camera and microphone panel. **Operator controls** in that same panel creates an OBS broadcast.
 
 Change the password in a `.env` file before anyone else can open the site:
 
@@ -134,8 +134,8 @@ Anyone else uses **Create account**. That signup is a normal viewer. It can chat
 ## Try it in the browser
 
 1. Open http://127.0.0.1:4173.
-2. Sign in as `operator` with the password above, or open **Create account** and make a new viewer. Usernames are 3–32 letters, numbers, `.`, `_`, or `-`. Passwords are at least 8 characters.
-3. The header should switch to "Signed in as …". Chat connects to the `lobby` room through `/ws` on the same address as the page.
+2. Sign in as `operator` with the password above, or open **Create account** and make a new viewer. Usernames are 3–32 letters, numbers, `.`, `_`, or `-`. Passwords are at least 8 characters. **Sign in** is in the top bar.
+3. The header should switch to "Signed in as …". Chat connects to the `lobby` room through `/ws` on the same address as the page. On a phone, press **Chat** to open it.
 4. Type a message and press **Send**. It shows up in the chat box. A second browser window signed in as another user, joined to `lobby`, receives it too. Refreshing the page reloads recent messages from Redis.
 5. In **Go live**, enter a title and press **Allow camera and microphone**. The browser asks for the camera and the microphone. A preview appears on this computer only. Pick a camera or microphone if you have more than one, and use **Mute** or **Camera off** if you want.
 6. Press **Start streaming**. The preview stays on your side, and the main player switches from the standby clips to your camera. Chat keeps working beside it. **Stop streaming** ends the broadcast and the player goes back to the clips.
