@@ -125,6 +125,8 @@ form .checkbox input { width: auto; }
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 44px;
+  min-width: 44px;
   color: var(--text);
   text-decoration: none;
   font-weight: 750;
@@ -490,7 +492,6 @@ details form { margin-top: 10px; }
   .player-meta { flex-direction: column; }
   #video { max-height: none; }
   .catalog { grid-template-columns: minmax(0, 1fr); }
-  .controls { position: static; margin-top: 8px; }
   .drawer-panel { width: 100%; }
 }
 
@@ -532,7 +533,9 @@ details form { margin-top: 10px; }
 
 .seek { flex: 1 1 140px; }
 .vol { flex: 0 1 120px; }
-.seek input, .vol input { accent-color: var(--accent-soft); }
+.seek input, .vol input { height: 44px; accent-color: var(--accent-soft); }
+form .checkbox { min-height: 44px; }
+summary { min-height: 44px; display: flex; align-items: center; }
 
 .frame { overflow: hidden; }
 #video { display: block; }
@@ -637,6 +640,10 @@ details form { margin-top: 10px; }
 .steps li.is-done { color: #b6f3da; }
 
 .stage, .chat-rail, .drawer-panel, .topbar, .shell { max-width: 100%; }
+
+@media (max-width: 860px) {
+  .controls { position: static; margin: 8px; }
+}
 
 @media (max-width: 420px) {
   html, body { overflow-x: hidden; }
