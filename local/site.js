@@ -112,6 +112,7 @@ app.get("/clip/:id", (req, res) => {
 });
 app.get("/standby/:name", (req, res) => {
   if (!/^[a-z0-9-]+\.mp4$/.test(req.params.name)) return res.sendStatus(404);
+  res.set("Cache-Control", "public, max-age=86400");
   res.sendFile(join(standbyDir, req.params.name), (error) => {
     if (error && !res.headersSent) res.sendStatus(error.statusCode || 404);
   });
@@ -123,11 +124,21 @@ const assets = {
   "/styles.css": "styles.css",
   "/broadcast.js": "broadcast.js",
   "/standby_playlist.js": "standby_playlist.js",
-  "/hls.js": "node_modules/hls.js/dist/hls.min.js"
+  "/hls.js": "node_modules/hls.js/dist/hls.min.js",
+  "/fonts/outfit-latin.woff2": "media/fonts/outfit-latin.woff2"
 };
+
+function assetCache(url) {
+  if (url === "/") return "no-cache";
+  if (url === "/hls.js" || url.endsWith(".woff2")) return "public, max-age=86400";
+  if (url.endsWith(".js") || url.endsWith(".css")) return "public, max-age=300";
+  return "no-cache";
+}
+
 for (const [url, file] of Object.entries(assets)) {
   app.get(url, (_req, res) => {
-    res.set("Cache-Control", "no-cache");
+    res.set("Cache-Control", assetCache(url));
+    if (url.endsWith(".woff2")) res.set("Access-Control-Allow-Origin", "*");
     res.sendFile(fileURLToPath(new URL(`../${file}`, import.meta.url)));
   });
 }

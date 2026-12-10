@@ -27,9 +27,22 @@
   <div class="shell">
     <main class="stage">
       <section class="player" aria-labelledby="watchHeading">
-        <div class="frame">
+        <div class="frame" id="playerFrame">
           <span id="liveBadge" class="badge standby">Standby</span>
-          <video id="video" controls autoplay muted playsinline aria-label="Live stream player"></video>
+          <video id="video" autoplay muted playsinline preload="metadata" aria-label="Live stream player"></video>
+          <div class="controls" id="playerControls">
+            <button type="button" id="playPause">Play</button>
+            <label class="seek">Position
+              <input id="seek" type="range" min="0" max="1000" value="0" step="1" disabled />
+            </label>
+            <span id="timeReadout">0:00</span>
+            <button type="button" id="muteToggle" aria-pressed="true">Unmute</button>
+            <label class="vol">Volume
+              <input id="volume" type="range" min="0" max="1" value="1" step="0.05" />
+            </label>
+            <button type="button" id="pipBtn">PiP</button>
+            <button type="button" id="fullBtn">Full</button>
+          </div>
         </div>
         <div class="player-meta">
           <div class="player-copy">
@@ -43,6 +56,11 @@
           </div>
         </div>
 
+        <p id="offlineNote" class="empty compact">
+          <span class="empty-icon" aria-hidden="true">◉</span>
+          <strong>Nobody is live</strong>
+          <span>Standby clips keep the player moving until a broadcast starts.</span>
+        </p>
         <section id="liveNow" aria-label="Live now">
           <ul id="streamsList"></ul>
         </section>
@@ -63,7 +81,10 @@
         <div class="block-head">
           <h2 id="pastHeading">Past streams</h2>
         </div>
-        <ul id="recordingsList" class="catalog"></ul>
+        <ul id="recordingsList" class="catalog">
+          <li class="skeleton" aria-hidden="true"></li>
+          <li class="skeleton" aria-hidden="true"></li>
+        </ul>
       </section>
 
       <section id="savedClips" class="catalog-block" aria-labelledby="clipsHeading">
@@ -71,7 +92,10 @@
           <h2 id="clipsHeading">Clips</h2>
           <p class="hint">A signed-in viewer can save up to 60 seconds. The link plays for anyone. Delete removes your own clip.</p>
         </div>
-        <ul id="clipsList" class="catalog"></ul>
+        <ul id="clipsList" class="catalog">
+          <li class="skeleton" aria-hidden="true"></li>
+          <li class="skeleton" aria-hidden="true"></li>
+        </ul>
       </section>
     </main>
 
@@ -86,9 +110,18 @@
         <label>Room <input id="room" value="lobby" required /></label>
         <button class="secondary" type="submit">Join room</button>
       </form>
-      <div id="history" class="chat-body" role="log" aria-label="Chat history"></div>
+      <div class="chat-scroll">
+        <div id="history" class="chat-body" role="log" aria-label="Chat history"></div>
+        <div id="chatEmpty" class="empty">
+          <span class="empty-icon" aria-hidden="true">✎</span>
+          <strong>Chat is quiet</strong>
+          <p id="chatEmptyCopy">Sign in to join the lobby and say hello.</p>
+        </div>
+        <button id="newMessages" type="button" hidden>New messages</button>
+      </div>
       <form id="sendForm" class="chat-input" hidden>
-        <label class="grow">Message <input id="msg" maxlength="1000" required placeholder="Send a message" /></label>
+        <label class="grow">Message <input id="msg" maxlength="1000" required placeholder="Enter to send" /></label>
+        <span id="msgCount">0/1000</span>
         <button class="primary" type="submit">Send</button>
       </form>
     </aside>
@@ -128,6 +161,19 @@
         <h2 id="studioHeading">Go live</h2>
         <button id="closeStudioBtn" class="ghost" type="button">Close</button>
       </div>
+      <div class="preview-stage">
+        <video id="previewVideo" aria-label="Local preview" muted autoplay playsinline hidden></video>
+        <p id="previewPlaceholder" class="preview-placeholder">Allow the camera to see yourself here before you go live.</p>
+        <div id="micMeter" class="meter" hidden>
+          <span id="micLevel"></span>
+          <span class="sr">Microphone level</span>
+        </div>
+      </div>
+      <ol id="studioSteps" class="steps">
+        <li id="stepName" class="is-current">1. Name the broadcast</li>
+        <li id="stepPreview">2. Allow the camera and microphone</li>
+        <li id="stepLive">3. Start streaming</li>
+      </ol>
       <form id="studioForm">
         <label>Stream title <input name="title" maxlength="120" required placeholder="My stream" /></label>
         <label>Camera <select id="cameraSelect"></select></label>
@@ -141,7 +187,6 @@
           <button type="button" id="stopCaptureBtn" class="danger" disabled>Stop streaming</button>
         </div>
       </form>
-      <video id="previewVideo" aria-label="Local preview" muted autoplay playsinline hidden></video>
       <p id="studioStatus" class="hint" role="status"></p>
       <p class="hint">The button asks the browser for the camera and microphone. If it never asks, on a Mac open System Settings, Privacy &amp; Security, then Camera and Microphone, and allow Safari or Chrome.</p>
       <div id="studioBroadcasts" class="stack"></div>
@@ -159,7 +204,6 @@
     </div>
   </div>
 
-  <script src="/hls.js" defer></script>
   <script src="/index.js" type="module"></script>
 </body>
 </html>

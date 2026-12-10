@@ -80,6 +80,8 @@ function setAccount(data) {
     oldSocket?.close();
     $("history").replaceChildren();
     $("chatStatus").textContent = "Sign in to join chat.";
+    $("chatEmptyCopy").textContent = "Sign in to join the lobby and say hello.";
+    $("newMessages").hidden = true;
   }
   syncClipControls();
   void refreshLibrary();
@@ -163,6 +165,9 @@ function connectChat() {
   const connection = new WebSocket(`${protocol}//${location.host}/ws?${params}`);
   socket = connection;
   $("history").replaceChildren();
+  lastChat = null;
+  $("newMessages").hidden = true;
+  $("chatEmptyCopy").textContent = "Nobody has talked in this room yet. Say hello.";
   $("chatStatus").textContent = `Joining ${room}…`;
   connection.onopen = () => { $("chatStatus").textContent = `Joined ${room}.`; };
   connection.onclose = () => {
@@ -171,20 +176,75 @@ function connectChat() {
   connection.onmessage = ({ data }) => {
     if (socket !== connection) return;
     const message = JSON.parse(data);
-    const messages = message.type === "history" ? message.data : [message];
-    for (const item of messages) {
-      const line = document.createElement("div");
-      line.className = "msg";
-      const who = document.createElement("strong");
-      who.textContent = item.user?.username || "Guest";
-      const body = document.createElement("span");
-      body.textContent = item.text;
-      line.append(who, body);
-      $("history").append(line);
+    const batch = message.type === "history";
+    const messages = batch ? message.data : [message];
+    const stick = batch || nearChatBottom();
+    for (const item of messages) appendChat(item);
+    if (stick) scrollChat();
+    else {
+      $("newMessages").hidden = false;
+      $("newMessages").textContent = "New messages";
     }
-    $("history").scrollTop = $("history").scrollHeight;
   };
 }
+
+const chatColors = ["#e4d4ff", "#9ae6cf", "#ffd09a", "#b7d0ff", "#ffc2d4", "#e7f09a"];
+let lastChat = null;
+
+function chatColor(name) {
+  let hash = 0;
+  for (const char of name) hash = (hash * 33 + char.charCodeAt(0)) >>> 0;
+  return chatColors[hash % chatColors.length];
+}
+
+function formatClock(value) {
+  if (!value) return "";
+  return new Date(value).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function appendChat(item) {
+  const name = item.user?.username || "Guest";
+  const when = item.ts ? new Date(item.ts) : null;
+  const grouped = Boolean(lastChat && lastChat.name === name && when && lastChat.when && when - lastChat.when < 120000);
+  const line = document.createElement("div");
+  line.className = grouped ? "msg grouped" : "msg";
+  if (!grouped) {
+    const who = document.createElement("strong");
+    who.textContent = name;
+    who.style.color = chatColor(name);
+    const time = document.createElement("time");
+    time.dateTime = when ? when.toISOString() : "";
+    time.textContent = formatClock(when);
+    const head = document.createElement("span");
+    head.className = "msg-head";
+    head.append(who, time);
+    line.append(head);
+  }
+  const body = document.createElement("span");
+  body.className = "msg-text";
+  body.textContent = item.text;
+  line.append(body);
+  $("history").append(line);
+  lastChat = { name, when: when || lastChat?.when || null };
+}
+
+function nearChatBottom() {
+  const box = $("history");
+  return box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+}
+
+function scrollChat() {
+  $("history").scrollTop = $("history").scrollHeight;
+  $("newMessages").hidden = true;
+}
+
+$("history").addEventListener("scroll", () => {
+  if (nearChatBottom()) $("newMessages").hidden = true;
+});
+$("newMessages").addEventListener("click", scrollChat);
+$("msg").addEventListener("input", () => {
+  $("msgCount").textContent = `${$("msg").value.length}/1000`;
+});
 
 $("joinForm").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -196,10 +256,101 @@ $("sendForm").addEventListener("submit", (event) => {
   if (!message || socket?.readyState !== WebSocket.OPEN) return;
   socket.send(message);
   $("msg").value = "";
+  $("msgCount").textContent = "0/1000";
 });
 
 let whepPeer;
 let watchGeneration = 0;
+
+let viewerMuted = true;
+let viewerVolume = 1;
+let draggingSeek = false;
+let hlsLoader;
+
+function applyAudio() {
+  video.muted = viewerMuted || viewerVolume === 0;
+  video.volume = viewerVolume;
+}
+
+function formatClockSeconds(total) {
+  if (!Number.isFinite(total) || total < 0) return "0:00";
+  const rounded = Math.floor(total);
+  return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, "0")}`;
+}
+
+function syncControls() {
+  const live = Boolean(video.srcObject);
+  const duration = video.duration;
+  const playable = Number.isFinite(duration) && duration > 0 && !live;
+  $("playPause").textContent = video.paused ? "Play" : "Pause";
+  $("playPause").setAttribute("aria-label", video.paused ? "Play" : "Pause");
+  $("muteToggle").textContent = video.muted ? "Unmute" : "Mute";
+  $("muteToggle").setAttribute("aria-pressed", String(video.muted));
+  $("volume").value = String(video.muted ? 0 : video.volume);
+  $("seek").disabled = !playable;
+  $("timeReadout").textContent = playable
+    ? `${formatClockSeconds(video.currentTime)} / ${formatClockSeconds(duration)}`
+    : live ? "Live" : formatClockSeconds(video.currentTime);
+  if (playable && !draggingSeek) $("seek").value = String(Math.round((video.currentTime / duration) * 1000));
+  $("playerFrame").classList.toggle("is-paused", video.paused);
+}
+
+function loadHls() {
+  if (window.Hls) return Promise.resolve();
+  hlsLoader ??= new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "/hls.js";
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("Could not load the HLS player."));
+    document.head.append(script);
+  });
+  return hlsLoader;
+}
+
+$("playPause").addEventListener("click", () => {
+  if (video.paused) void video.play().catch(() => {});
+  else video.pause();
+});
+$("muteToggle").addEventListener("click", () => {
+  viewerMuted = !video.muted;
+  if (!viewerMuted && viewerVolume === 0) viewerVolume = 0.8;
+  applyAudio();
+  syncControls();
+});
+$("volume").addEventListener("input", () => {
+  viewerVolume = Number($("volume").value);
+  viewerMuted = viewerVolume === 0;
+  applyAudio();
+  syncControls();
+});
+$("seek").addEventListener("pointerdown", () => { draggingSeek = true; });
+$("seek").addEventListener("input", () => {
+  if (!Number.isFinite(video.duration)) return;
+  video.currentTime = (Number($("seek").value) / 1000) * video.duration;
+  syncControls();
+});
+$("seek").addEventListener("change", () => { draggingSeek = false; });
+$("seek").addEventListener("pointerup", () => { draggingSeek = false; });
+$("fullBtn").addEventListener("click", () => {
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else void $("playerFrame").requestFullscreen();
+});
+$("pipBtn").addEventListener("click", async () => {
+  if (document.pictureInPictureElement) {
+    await document.exitPictureInPicture();
+    return;
+  }
+  if (document.pictureInPictureEnabled) await video.requestPictureInPicture();
+});
+if (!document.pictureInPictureEnabled) $("pipBtn").hidden = true;
+for (const eventName of ["play", "pause", "volumechange", "durationchange", "emptied"]) {
+  video.addEventListener(eventName, syncControls);
+}
+video.addEventListener("timeupdate", () => {
+  if (draggingSeek) return;
+  syncControls();
+});
 
 function clearPlayback() {
   watchGeneration += 1;
@@ -319,7 +470,8 @@ function playStandby(position) {
   standbyPos = ((position % standbyOrder.length) + standbyOrder.length) % standbyOrder.length;
   const clip = clips[standbyOrder[standbyPos]];
   video.loop = false;
-  video.muted = true;
+  video.preload = "auto";
+  applyAudio();
   showClip(clip);
   const advance = (failed) => {
     if (token !== standbyToken || !standby) return;
@@ -351,7 +503,7 @@ function watchStandby() {
   playStandby(standbyPos);
 }
 
-function watchHls(stream, generation) {
+async function watchHls(stream, generation) {
   const source = `/${stream.id}/index.m3u8`;
   const fail = () => {
     if (generation !== watchGeneration || selectedStream !== stream) return;
@@ -360,6 +512,14 @@ function watchHls(stream, generation) {
   };
   video.onerror = fail;
   playbackTimeout = setTimeout(fail, 20000);
+  try {
+    await loadHls();
+  } catch {
+    if (video.canPlayType("application/vnd.apple.mpegurl")) video.src = source;
+    else fail();
+    return;
+  }
+  if (generation !== watchGeneration || selectedStream !== stream) return;
   if (window.Hls?.isSupported()) {
     player = new window.Hls({ lowLatencyMode: true, liveSyncDurationCount: 2 });
     player.on(window.Hls.Events.ERROR, (_event, error) => {
@@ -384,7 +544,7 @@ async function watch(stream) {
   currentLiveId = stream.id;
   syncClipControls();
   video.loop = false;
-  video.muted = true;
+  applyAudio();
   hideStandby();
   $("playerStatus").textContent = `Connecting to ${stream.title}…`;
   const signal = AbortSignal.timeout(12000);
@@ -478,6 +638,7 @@ async function refreshStreams() {
     for (const id of unplayableUntil.keys()) {
       if (!streams.some((stream) => stream.id === id)) unplayableUntil.delete(id);
     }
+    $("offlineNote").hidden = streams.length > 0;
     const ids = streams.map(({ id }) => id).join(",");
     if (displayedStreamIds === ids) return;
     displayedStreamIds = ids;
@@ -626,6 +787,60 @@ function deviceConstraints() {
   return { video, audio };
 }
 
+let stopMeter = () => {};
+
+function startMeter(stream) {
+  stopMeter();
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx || !stream.getAudioTracks().length) return;
+  const ctx = new AudioCtx();
+  const source = ctx.createMediaStreamSource(stream);
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 512;
+  source.connect(analyser);
+  const data = new Uint8Array(analyser.fftSize);
+  const bar = $("micLevel");
+  $("micMeter").hidden = false;
+  let frame = 0;
+  const tick = () => {
+    analyser.getByteTimeDomainData(data);
+    let sum = 0;
+    let count = 0;
+    for (let index = 0; index < data.length; index += 8) {
+      const sample = (data[index] - 128) / 128;
+      sum += sample * sample;
+      count += 1;
+    }
+    const level = Math.min(1, Math.sqrt(sum / count) * 5);
+    bar.style.transform = `scaleX(${level.toFixed(3)})`;
+    frame = requestAnimationFrame(tick);
+  };
+  void ctx.resume();
+  tick();
+  stopMeter = () => {
+    cancelAnimationFrame(frame);
+    source.disconnect();
+    void ctx.close().catch(() => {});
+    $("micMeter").hidden = true;
+    stopMeter = () => {};
+  };
+}
+
+function markStep(element, state) {
+  element.classList.toggle("is-done", state === "done");
+  element.classList.toggle("is-current", state === "current");
+}
+
+function syncSteps() {
+  const named = studioForm.elements.title.value.trim().length > 0;
+  const previewing = Boolean(broadcast);
+  const live = Boolean(broadcast?.stream);
+  markStep($("stepName"), named || previewing ? "done" : "current");
+  markStep($("stepPreview"), previewing ? "done" : "current");
+  markStep($("stepLive"), live ? "done" : previewing ? "current" : "");
+  $("previewPlaceholder").hidden = !preview.hidden;
+}
+
 function syncStudio() {
   const live = Boolean(broadcast?.stream);
   $("previewBtn").disabled = pendingPreview || live;
@@ -636,6 +851,7 @@ function syncStudio() {
   $("stopCaptureBtn").textContent = live ? "Stop streaming" : "Stop preview";
   $("muteBtn").hidden = !broadcast?.media.getAudioTracks().length;
   $("cameraOffBtn").hidden = !broadcast?.media.getVideoTracks().length;
+  syncSteps();
 }
 
 async function stopBroadcast(message = "Streaming stopped.") {
@@ -645,6 +861,7 @@ async function stopBroadcast(message = "Streaming stopped.") {
   current.cancel.abort();
   current.peer?.close();
   current.media.getTracks().forEach((track) => track.stop());
+  stopMeter();
   preview.srcObject = null;
   preview.hidden = true;
   studioStatus.textContent = message;
@@ -687,6 +904,7 @@ async function openPreview() {
     }
     preview.srcObject = media;
     preview.hidden = false;
+    try { startMeter(media); } catch { $("micMeter").hidden = true; }
     $("muteBtn").textContent = "Mute";
     $("cameraOffBtn").textContent = "Camera off";
     studioStatus.textContent = "Preview is only on this computer. Start streaming when you are ready.";
@@ -698,6 +916,7 @@ async function openPreview() {
   }
 }
 
+studioForm.elements.title.addEventListener("input", syncSteps);
 $("previewBtn").addEventListener("click", () => void openPreview());
 for (const select of [$("cameraSelect"), $("micSelect")]) {
   select.addEventListener("change", () => {
@@ -818,7 +1037,8 @@ function playFile(src, status, kind) {
   selectedStream = undefined;
   hideStandby();
   video.loop = false;
-  video.muted = true;
+  video.preload = "auto";
+  applyAudio();
   video.src = src;
   $("playerStatus").textContent = status;
   syncClipControls();
@@ -853,12 +1073,9 @@ async function refreshLibrary() {
     if (!recordingsResponse.ok || !clipsResponse.ok) return;
     const { recordings } = await recordingsResponse.json();
     const { clips: saved } = await clipsResponse.json();
-    $("recordingsList").replaceChildren(...(recordings.length ? recordings : [{ empty: "No recordings yet." }]).map((recording) => {
+    $("recordingsList").replaceChildren(...(recordings.length ? recordings : [{ empty: true }]).map((recording) => {
       if (recording.empty) {
-        const item = document.createElement("li");
-        item.className = "empty";
-        item.textContent = recording.empty;
-        return item;
+        return emptyState("No past streams yet", "When a broadcast ends, it shows up here with its length. Delete stays with the owner and the operator.");
       }
       const when = new Date(recording.startedAt).toLocaleString();
       const item = mediaCard({
@@ -889,12 +1106,9 @@ async function refreshLibrary() {
       }
       return item;
     }));
-    $("clipsList").replaceChildren(...(saved.length ? saved : [{ empty: "No clips yet." }]).map((clip) => {
+    $("clipsList").replaceChildren(...(saved.length ? saved : [{ empty: true }]).map((clip) => {
       if (clip.empty) {
-        const item = document.createElement("li");
-        item.className = "empty";
-        item.textContent = clip.empty;
-        return item;
+        return emptyState("No clips yet", "A signed-in viewer can save up to 60 seconds. The link plays for anyone.");
       }
       const item = mediaCard({
         title: clip.title,
@@ -924,8 +1138,28 @@ async function refreshLibrary() {
       return item;
     }));
   } catch {
-    // The lists stay as they are when the request fails.
+    if ($("recordingsList").querySelector(".skeleton")) {
+      $("recordingsList").replaceChildren(emptyState("Past streams are unavailable", "Refresh the page when the connection is back."));
+    }
+    if ($("clipsList").querySelector(".skeleton")) {
+      $("clipsList").replaceChildren(emptyState("Clips are unavailable", "Refresh the page when the connection is back."));
+    }
   }
+}
+
+function emptyState(title, copy) {
+  const item = document.createElement("li");
+  item.className = "empty";
+  const icon = document.createElement("span");
+  icon.className = "empty-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = "▶";
+  const heading = document.createElement("strong");
+  heading.textContent = title;
+  const detail = document.createElement("p");
+  detail.textContent = copy;
+  item.append(icon, heading, detail);
+  return item;
 }
 
 async function saveLiveClip(seconds) {
