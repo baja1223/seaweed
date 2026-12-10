@@ -133,7 +133,7 @@ Anyone else uses **Create account**. That signup is a normal viewer. It can chat
 
 ## Try it in the browser
 
-1. Open http://127.0.0.1:4173.
+1. Open http://127.0.0.1:4173. The player starts on a standby clip. Its bar plays and pauses, seeks through a recording or a standby clip, and has volume, mute, picture-in-picture, and fullscreen. A live broadcast leaves the seek bar off.
 2. Sign in as `operator` with the password above, or open **Create account** and make a new viewer. Usernames are 3–32 letters, numbers, `.`, `_`, or `-`. Passwords are at least 8 characters. **Sign in** is in the top bar.
 3. The header should switch to "Signed in as …". Chat connects to the `lobby` room through `/ws` on the same address as the page. On a phone, press **Chat** to open it.
 4. Type a message and press **Send**. It shows up in the chat box. A second browser window signed in as another user, joined to `lobby`, receives it too. Refreshing the page reloads recent messages from Redis.
