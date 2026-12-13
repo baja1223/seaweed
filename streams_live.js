@@ -2,7 +2,7 @@ import { pool } from "./streams_db.js";
 
 export async function snapshotLive() {
   const { rows } = await pool.query(
-    `SELECT id, user_id AS "userId", title, started_at AS "startedAt" FROM streams
+    `SELECT id, user_id AS "userId", username, title, started_at AS "startedAt" FROM streams
      WHERE ended_at IS NULL AND (source IS NOT NULL OR user_id = $1)
      ORDER BY started_at DESC`,
     [process.env.OPERATOR_USER_ID ?? null]

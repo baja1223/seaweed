@@ -164,6 +164,34 @@ else
 fi
 
 note ""
+mod_user="$(compose exec -T auth printenv MODERATOR_USERNAME 2>/dev/null | tr -d '\r' || true)"
+mod_email="$(compose exec -T auth printenv MODERATOR_EMAIL 2>/dev/null | tr -d '\r' || true)"
+mod_password="$(compose exec -T auth printenv MODERATOR_PASSWORD 2>/dev/null | tr -d '\r' || true)"
+note "moderator username in the auth container: ${mod_user:-unknown}"
+note "moderator email in the auth container:    ${mod_email:-unknown}"
+if [ -z "$mod_password" ]; then
+  note "moderator password: unset, so the seed keeps a random hash and does not print it"
+else
+  note "moderator password: set in MODERATOR_PASSWORD (${#mod_password} characters, not printed)"
+fi
+if [ -n "$mod_user" ] && [ -n "$mod_password" ]; then
+  mod_payload="$(compose exec -T \
+    -e "DOCTOR_USER=$mod_user" -e "DOCTOR_PASSWORD=$mod_password" auth \
+    node --input-type=module -e 'process.stdout.write(JSON.stringify({ emailOrUsername: process.env.DOCTOR_USER, password: process.env.DOCTOR_PASSWORD }))')"
+  mod_raw="$(curl -sS --max-time 10 -w $'\n%{http_code}' -H 'content-type: application/json' --data-binary "$mod_payload" http://127.0.0.1:4173/api/auth/login 2>/dev/null || true)"
+  mod_code="$(printf '%s\n' "$mod_raw" | tail -n 1)"
+  mod_body="$(printf '%s\n' "$mod_raw" | sed '$d')"
+  if printf '%s' "$mod_body" | grep -q '"moderator":true' && printf '%s' "$mod_body" | grep -q '"operator":false'; then
+    ok "moderator login status ${mod_code}"
+  else
+    fail "moderator login status ${mod_code}"
+  fi
+  if printf '%s' "$mod_body" | grep -F -q -e "$mod_password"; then
+    fail "moderator login response includes the password"
+  fi
+fi
+
+note ""
 note "media server:"
 if docker_cmd ps -a --format '{{.Names}}' | grep -qx 'pulseplay-media-media-1'; then
   fail "pulseplay-media-media-1 is still here. It binds 1935, 8888, 9997, 8189/udp, and 8890, so this stack cannot publish RTMP or WebRTC."

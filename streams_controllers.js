@@ -4,7 +4,10 @@ import { verifyAccess } from "./common_jwt.js";
 import { snapshotLive } from "./streams_live.js";
 import { audienceViewers } from "./streams_audience.js";
 import { followerCountMap } from "./follows.js";
+import { accountIsSuspended } from "./internal_accounts.js";
+import { noteStreamText } from "./moderation_store.js";
 import { audit } from "./local/audit.js";
+import { log } from "./Common Utilities.js";
 import { clipLive, clipRecording, finalizeRecording, removeClipFile, removeRecordingFiles, setMediaRecord, wantsRecording } from "./streams_library.js";
 
 const streamIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -15,8 +18,10 @@ export function requireStreamer(req, res, next) {
   try {
     const decoded = verifyAccess(token);
     req.userId = decoded.sub;
+    req.username = typeof decoded.username === "string" ? decoded.username.slice(0, 32) : "";
     req.operator = decoded.operator === true ||
       (Boolean(process.env.OPERATOR_USER_ID) && decoded.sub === process.env.OPERATOR_USER_ID);
+    req.moderator = decoded.moderator === true || req.operator;
     if (!/^[a-f0-9]{24}$/.test(req.userId)) throw new Error("Invalid account ID.");
   } catch {
     return res.status(401).json({ error: "Sign in to manage streams." });
@@ -42,6 +47,13 @@ async function withStreamUpdate(fn) {
 export async function startStream(req, res) {
   const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
   if (!title || title.length > 120) return res.status(400).json({ error: "Enter a title of 1–120 characters." });
+  const description = typeof req.body?.description === "string" ? req.body.description.trim().slice(0, 280) : "";
+  const category = typeof req.body?.category === "string" ? req.body.category.trim().slice(0, 40) : "";
+  try {
+    if (await accountIsSuspended(req.userId)) return res.status(403).json({ error: "This account is suspended." });
+  } catch {
+    return res.status(503).json({ error: "Could not check this account." });
+  }
   const source = req.body?.source ?? "obs";
   if (source !== "browser" && source !== "obs") return res.status(400).json({ error: "Invalid broadcast source." });
   if (source === "obs" && !req.operator) {
@@ -55,8 +67,8 @@ export async function startStream(req, res) {
   try {
     stream = await withStreamUpdate(async (client) => {
       const { rows: [created] } = await client.query(
-        "INSERT INTO streams (id, user_id, title, stream_key, source, record) VALUES ($1,$2,$3,$4,$5,$6) RETURNING started_at",
-        [id, req.userId, title, streamKey, source, record]
+        "INSERT INTO streams (id, user_id, username, title, stream_key, source, record) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING started_at",
+        [id, req.userId, req.username || null, title, streamKey, source, record]
       );
       await audit("stream.created", req.userId, id);
       return created;
@@ -74,6 +86,11 @@ export async function startStream(req, res) {
       await pool.query("DELETE FROM streams WHERE id = $1", [id]);
       return res.status(502).json({ error: "Recording could not be turned off. Start the broadcast again." });
     }
+  }
+  try {
+    await noteStreamText({ streamId: id, userId: req.userId, username: req.username, title, description, category });
+  } catch (error) {
+    log("[streams] title review failed", error?.message || error);
   }
   return res.set("Cache-Control", "no-store").status(201).json({ id, title, streamKey, source, record, startedAt: stream.started_at });
 }
@@ -114,37 +131,48 @@ async function disconnectEncoder(id, source) {
   if (!kick.ok && kick.status !== 404) throw new Error("Could not disconnect encoder.");
 }
 
-export async function endStream(req, res) {
-  const id = req.body?.id;
-  if (typeof id !== "string" || !streamIdPattern.test(id)) return res.status(400).json({ error: "Invalid stream ID." });
+export async function closeStreamById(id, ownerId) {
   const stream = await withStreamUpdate(async (client) => {
-    const { rows: [existing] } = await client.query(
-      `SELECT id, user_id, title, source, record, ended_at FROM streams
-       WHERE id = $1 AND user_id = $2 FOR UPDATE`,
-      [id, req.userId]
-    );
+    const params = [id];
+    let sql = `SELECT id, user_id, title, source, record, ended_at FROM streams WHERE id = $1`;
+    if (ownerId) {
+      params.push(ownerId);
+      sql += " AND user_id = $2";
+    }
+    sql += " FOR UPDATE";
+    const { rows: [existing] } = await client.query(sql, params);
     if (existing && !existing.ended_at) {
       await client.query("UPDATE streams SET ended_at = NOW() WHERE id = $1", [id]);
-      await audit("stream.ended", req.userId, id);
+      await audit("stream.ended", existing.user_id, id);
     }
     return existing;
   });
-  if (!stream) return res.status(404).json({ error: "Stream not found." });
-
+  if (!stream) return { stream: null };
   try {
     await disconnectEncoder(id, stream.source);
   } catch {
+    return { stream, error: "encoder" };
+  }
+  if (!stream.record) return { stream, recording: null };
+  try {
+    return { stream, recording: await finalizeRecording(stream) };
+  } catch {
+    return { stream, error: "recording" };
+  }
+}
+
+export async function endStream(req, res) {
+  const id = req.body?.id;
+  if (typeof id !== "string" || !streamIdPattern.test(id)) return res.status(400).json({ error: "Invalid stream ID." });
+  const result = await closeStreamById(id, req.userId);
+  if (!result.stream) return res.status(404).json({ error: "Stream not found." });
+  if (result.error === "encoder") {
     return res.status(502).json({ error: "Broadcast is closed to viewers. Retry if the encoder is still connected." });
   }
-  let recording = null;
-  if (stream.record) {
-    try {
-      recording = await finalizeRecording(stream);
-    } catch {
-      return res.status(502).json({ error: "The broadcast ended, but the recording is not ready yet. Retry in a few seconds." });
-    }
+  if (result.error === "recording") {
+    return res.status(502).json({ error: "The broadcast ended, but the recording is not ready yet. Retry in a few seconds." });
   }
-  return res.json({ ok: true, id, recording });
+  return res.json({ ok: true, id, recording: result.recording || null });
 }
 
 export async function authorizeMedia(req, res) {

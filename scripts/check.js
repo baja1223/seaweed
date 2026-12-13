@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { readdir, writeFile } from "node:fs/promises";
 import "./standby.test.js";
 import "./bots.test.js";
+import "./moderation.test.js";
 
 const authUrl = process.env.AUTH_URL || "http://127.0.0.1:4000";
 const chatHealthUrl = process.env.CHAT_HEALTH_URL || "http://127.0.0.1:4001";
@@ -59,6 +60,7 @@ async function checkAuth() {
   assert(registered.response.status === 201, `register ${registered.response.status} ${JSON.stringify(registered.body)}`);
   assert(registered.body.accessToken && registered.body.refreshToken, "register did not return tokens");
   assert(registered.body.user?.operator === false, "a public signup was marked as the operator");
+  assert(registered.body.user?.moderator === false, "a public signup was marked as a moderator");
   console.log("ok  register via frontend proxy");
 
   const loggedIn = await json(`${authUrl}/api/auth/login`, {
@@ -73,6 +75,7 @@ async function checkAuth() {
     headers: { Authorization: `Bearer ${loggedIn.body.accessToken}` }
   });
   assert(profile.response.ok && profile.body.user?.username === user.username, `profile ${profile.response.status} ${JSON.stringify(profile.body)}`);
+  assert(profile.body.user?.moderator === false && profile.body.user?.suspended === false, "a public profile was marked as a moderator or suspended");
   console.log("ok  profile");
   return loggedIn.body.accessToken;
 }
@@ -215,6 +218,186 @@ async function checkChat(token) {
   console.log("ok  chat broadcast and history via /ws");
 }
 
+async function checkModeration(token, operator) {
+  const password = process.env.MODERATOR_PASSWORD || "moderator-local-change-me";
+  const username = process.env.MODERATOR_USERNAME || "moderator";
+  const email = process.env.MODERATOR_EMAIL || "moderator@example.com";
+  const loggedIn = await json(`${frontendUrl}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ emailOrUsername: username, password })
+  });
+  assert(loggedIn.response.ok && loggedIn.body.user?.moderator === true && loggedIn.body.user?.operator === false, `moderator login ${loggedIn.response.status}`);
+  assert(!JSON.stringify(loggedIn.body).includes(password), "moderator login response includes the password");
+  const again = await json(`${frontendUrl}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password })
+  });
+  assert(again.response.ok && String(again.body.user?.id) === String(loggedIn.body.user.id), "moderator seed created a second account");
+  const profile = await json(`${frontendUrl}/api/auth/profile`, { headers: authHeaders(loggedIn.body.accessToken, false) });
+  assert(profile.body.user?.moderator === true && profile.body.user?.suspended === false, "moderator profile is wrong");
+  assert(!JSON.stringify(profile.body).includes(password), "moderator profile includes the password");
+  const modToken = loggedIn.body.accessToken;
+
+  const denied = await json(`${frontendUrl}/api/moderation/alerts`, { headers: authHeaders(token, false) });
+  assert(denied.response.status === 403, `public alerts ${denied.response.status}`);
+  const deniedLive = await json(`${frontendUrl}/api/moderation/live`, { headers: authHeaders(token, false) });
+  assert(deniedLive.response.status === 403, `public live monitor ${deniedLive.response.status}`);
+  const missing = await json(`${frontendUrl}/api/moderation/alerts`);
+  assert(missing.response.status === 401, `anonymous alerts ${missing.response.status}`);
+  const before = await json(`${frontendUrl}/api/audience`, { headers: authHeaders(operator.token, false) });
+  const audienceDenied = await json(`${frontendUrl}/api/audience`, {
+    method: "POST",
+    headers: authHeaders(modToken),
+    body: JSON.stringify({ enabled: false })
+  });
+  assert(audienceDenied.response.status === 403, `moderator audience ${audienceDenied.response.status}`);
+  const after = await json(`${frontendUrl}/api/audience`, { headers: authHeaders(operator.token, false) });
+  assert(after.body.enabled === before.body.enabled, "a moderator changed the live audience");
+  const operatorAlerts = await json(`${frontendUrl}/api/moderation/alerts`, { headers: authHeaders(operator.token, false) });
+  assert(operatorAlerts.response.ok, `operator alerts ${operatorAlerts.response.status}`);
+
+  const viewer = await json(`${frontendUrl}/api/auth/profile`, { headers: authHeaders(token, false) });
+  const userId = String(viewer.body.user.id);
+  const managed = await json(`${frontendUrl}/api/stream/manage`, { headers: authHeaders(token, false) });
+  for (const stream of managed.body.streams || []) {
+    if (stream.source === "browser") await endBroadcast(token, stream.id);
+  }
+
+  const title = `selling cocaine ${stamp}`;
+  const started = await json(`${frontendUrl}/api/stream/start`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ title, source: "browser", record: false })
+  });
+  assert(started.response.status === 201 && started.body.id, `flagged stream ${started.response.status} ${JSON.stringify(started.body)}`);
+  let titleAlert;
+  await waitUntil("title alert", async () => {
+    const listed = await json(`${frontendUrl}/api/moderation/alerts`, { headers: authHeaders(modToken, false) });
+    titleAlert = (listed.body.alerts || []).find((alert) => alert.streamId === started.body.id && alert.contentType === "stream_title");
+    return titleAlert?.category === "illegal" && titleAlert.severity === "high" && titleAlert.snippet?.includes("cocaine") && titleAlert.status === "open";
+  });
+
+  const room = `safety-${stamp}`;
+  const sockets = [];
+  const chat = connectChat(token, room);
+  sockets.push(chat.socket);
+  try {
+    await chat.opened;
+    await chat.until((messages) => messages.some((payload) => payload.type === "history"));
+    chat.socket.send(`selling cocaine ${stamp}`);
+    await chat.until((messages) => messages.some((payload) => payload.type === "removed"), 8000);
+    const other = connectChat(token, room);
+    sockets.push(other.socket);
+    await other.opened;
+    const replay = await other.until((messages) => messages.some((payload) => payload.type === "history"));
+    const history = replay.find((payload) => payload.type === "history");
+    assert(!history.data?.some((item) => String(item.text || "").includes("cocaine")), "a removed chat message stayed in history");
+    let severe;
+    await waitUntil("chat removal alert", async () => {
+      const listed = await json(`${frontendUrl}/api/moderation/alerts`, { headers: authHeaders(modToken, false) });
+      severe = (listed.body.alerts || []).find((alert) => alert.contentType === "chat_message" && alert.autoAction === "removed" && alert.snippet?.includes("cocaine"));
+      return Boolean(severe?.category === "illegal" && severe.severity === "high");
+    });
+
+    const mediumText = `nude pics ${stamp}`;
+    chat.socket.send(mediumText);
+    const seen = await chat.until((messages) => messages.some((payload) => payload.type === "message" && payload.text === mediumText), 8000);
+    const mediumMessage = seen.find((payload) => payload.type === "message" && payload.text === mediumText);
+    assert(mediumMessage?.id, "a kept chat message has no id");
+    let mediumAlert;
+    await waitUntil("medium chat alert", async () => {
+      const listed = await json(`${frontendUrl}/api/moderation/alerts`, { headers: authHeaders(modToken, false) });
+      mediumAlert = (listed.body.alerts || []).find((alert) => alert.messageId === mediumMessage.id);
+      return mediumAlert?.category === "explicit" && mediumAlert.severity === "medium" && mediumAlert.status === "open";
+    });
+    const deleted = await json(`${frontendUrl}/api/moderation/messages/delete`, {
+      method: "POST",
+      headers: authHeaders(modToken),
+      body: JSON.stringify({ room, messageId: mediumMessage.id, alertId: mediumAlert.id })
+    });
+    assert(deleted.response.ok, `delete message ${deleted.response.status} ${JSON.stringify(deleted.body)}`);
+    const afterDelete = connectChat(token, room);
+    sockets.push(afterDelete.socket);
+    await afterDelete.opened;
+    const cleaned = await afterDelete.until((messages) => messages.some((payload) => payload.type === "history"));
+    const cleanedHistory = cleaned.find((payload) => payload.type === "history");
+    assert(!cleanedHistory.data?.some((item) => item.text === mediumText || item.id === mediumMessage.id), "deleted chat message stayed in history");
+
+    const ended = await json(`${frontendUrl}/api/moderation/streams/${started.body.id}/end`, {
+      method: "POST",
+      headers: authHeaders(modToken),
+      body: JSON.stringify({ reason: "Ended from the safety check" })
+    });
+    assert(ended.response.ok, `force end ${ended.response.status} ${JSON.stringify(ended.body)}`);
+    const stillOpen = await json(`${frontendUrl}/api/stream/manage`, { headers: authHeaders(token, false) });
+    assert(!stillOpen.body.streams?.some((stream) => stream.id === started.body.id), "force-ended stream is still open");
+
+    const dismissed = await json(`${frontendUrl}/api/moderation/alerts/${titleAlert.id}/dismiss`, {
+      method: "POST",
+      headers: authHeaders(modToken),
+      body: JSON.stringify({})
+    });
+    assert(dismissed.response.ok && dismissed.body.alert?.status === "dismissed", `dismiss ${dismissed.response.status}`);
+
+    const suspended = await json(`${frontendUrl}/api/moderation/users/${userId}/suspension`, {
+      method: "POST",
+      headers: authHeaders(modToken),
+      body: JSON.stringify({ suspended: true, reason: "Safety check" })
+    });
+    assert(suspended.response.ok && suspended.body.account?.suspended === true, `suspend ${suspended.response.status} ${JSON.stringify(suspended.body)}`);
+    const blocked = await json(`${frontendUrl}/api/stream/start`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify({ title: `Blocked ${stamp}`, source: "browser", record: false })
+    });
+    assert(blocked.response.status === 403 && blocked.body.error === "This account is suspended.", `suspended start ${blocked.response.status} ${JSON.stringify(blocked.body)}`);
+    const held = `held-${stamp}`;
+    chat.socket.send(held);
+    await chat.until((messages) => messages.some((payload) => payload.type === "error" && payload.error === "This account is suspended."), 8000);
+    const witness = connectChat(operator.token, room);
+    sockets.push(witness.socket);
+    await witness.opened;
+    const witnessHistory = await witness.until((messages) => messages.some((payload) => payload.type === "history"));
+    assert(!witnessHistory.find((payload) => payload.type === "history")?.data?.some((item) => item.text === held), "a suspended account sent chat");
+
+    const restored = await json(`${frontendUrl}/api/moderation/users/${userId}/suspension`, {
+      method: "POST",
+      headers: authHeaders(modToken),
+      body: JSON.stringify({ suspended: false, reason: "Safety check restored the account" })
+    });
+    assert(restored.response.ok && restored.body.account?.suspended === false, `unsuspend ${restored.response.status}`);
+    const resumed = await json(`${frontendUrl}/api/stream/start`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify({ title: `Clear ${stamp}`, source: "browser", record: false })
+    });
+    assert(resumed.response.status === 201, `unsuspended start ${resumed.response.status} ${JSON.stringify(resumed.body)}`);
+    const closed = await endBroadcast(token, resumed.body.id);
+    assert(closed.response.ok, `cleanup stream ${closed.response.status}`);
+
+    const audit = await json(`${frontendUrl}/api/moderation/audit`, { headers: authHeaders(modToken, false) });
+    const actions = new Set((audit.body.audit || []).map((entry) => entry.action));
+    for (const action of ["monitor.flag", "monitor.chat_removed", "moderation.dismiss", "moderation.delete_message", "moderation.end_stream", "moderation.suspend", "moderation.unsuspend"]) {
+      assert(actions.has(action), `audit missing ${action}`);
+    }
+    console.log("ok  moderator seed, safety flags, and enforcement");
+  } finally {
+    await json(`${frontendUrl}/api/moderation/streams/${started.body.id}/end`, {
+      method: "POST",
+      headers: authHeaders(modToken),
+      body: JSON.stringify({ reason: "Safety check cleanup" })
+    }).catch(() => {});
+    await json(`${frontendUrl}/api/moderation/users/${userId}/suspension`, {
+      method: "POST",
+      headers: authHeaders(modToken),
+      body: JSON.stringify({ suspended: false, reason: "Safety check cleanup" })
+    }).catch(() => {});
+    for (const socket of sockets) socket.close();
+  }
+}
+
 async function checkContent(token) {
   const created = await json(`${frontendUrl}/api/content/items`, {
     method: "POST",
@@ -231,11 +414,12 @@ async function checkPage() {
   const response = await fetch(frontendUrl);
   const html = await response.text();
   assert(response.ok, `frontend page ${response.status}`);
-  for (const marker of ["loginForm", "registerForm", "history", "goLiveBtn", "goLiveOpen", "cameraSelect", "recordBroadcast", "streamsList", "recordingsList", "clipsList", "nextClip", "chatPanel", "liveBadge", "playPause", "muteToggle", "volume", "fullBtn", "micMeter", "studioSteps", "chatEmpty", "offlineNote", "followBtn", "fanbase", "followerCount", "audienceToggle"]) {
+  for (const marker of ["loginForm", "registerForm", "history", "goLiveBtn", "goLiveOpen", "cameraSelect", "recordBroadcast", "streamsList", "recordingsList", "clipsList", "nextClip", "chatPanel", "liveBadge", "playPause", "muteToggle", "volume", "fullBtn", "micMeter", "studioSteps", "chatEmpty", "offlineNote", "followBtn", "fanbase", "followerCount", "audienceToggle", "safetyOpen", "safetyLive", "safetyAlerts", "safetyAudit", "safetySuspended"]) {
     assert(html.includes(marker), `page missing ${marker}`);
   }
   assert(!html.includes('src="/hls.js"'), "the HLS player is still on the first load");
   assert(!html.includes("operator-local-change-me") && !html.includes("operator@example.com"), "the public page shows operator credentials");
+  assert(!html.includes("moderator-local-change-me") && !html.includes("moderator@example.com") && !html.includes("MODERATOR_PASSWORD"), "the public page shows moderator credentials");
   assert(!/name="emailOrUsername"[^>]*\bvalue=/.test(html), "the sign-in form prefills a username");
   const script = await fetch(`${frontendUrl}/index.js`);
   assert(script.ok, "frontend script missing");
@@ -245,13 +429,15 @@ async function checkPage() {
   assert(source.includes("canDelete") && source.includes("This clip was deleted.") && source.includes("window.confirm"), "delete confirmation is missing from the page");
   assert(source.includes('script.src = "/hls.js"') && source.includes("requestFullscreen"), "player controls or the deferred HLS loader are missing");
   assert(source.includes("follows/") && source.includes("audienceToggle") && !source.includes("BOT_PASSWORD"), "audience controls are missing from the page");
+  assert(source.includes("safetyOpen") && source.includes("moderation/live") && !source.includes("MODERATOR_PASSWORD"), "the safety monitor is missing from the page");
   const css = await fetch(`${frontendUrl}/styles.css`);
   const cssText = await css.text();
-  assert(css.ok && cssText.includes("--accent") && cssText.includes("chat-rail") && cssText.includes("catalog") && cssText.includes("Outfit") && cssText.includes(".controls") && cssText.includes(".empty"), `styles ${css.status}`);
+  assert(css.ok && cssText.includes("--accent") && cssText.includes("chat-rail") && cssText.includes("catalog") && cssText.includes("Outfit") && cssText.includes(".controls") && cssText.includes(".empty") && cssText.includes(".safety-card"), `styles ${css.status}`);
   const playlist = await fetch(`${frontendUrl}/standby_playlist.js`);
   const playlistSource = await playlist.text();
   assert(playlist.ok && playlistSource.includes("export const STANDBY_SWITCH_MS = 9000"), `standby playlist ${playlist.status}`);
   assert(!source.includes("operator-local-change-me") && !source.includes("operator@example.com"), "the public script shows operator credentials");
+  assert(!source.includes("moderator-local-change-me") && !source.includes("moderator@example.com"), "the public script shows moderator credentials");
   const clip = await fetch(`${frontendUrl}/standby/hamsters.mp4`);
   assert(clip.ok && (clip.headers.get("content-type") || "").includes("video"), `standby clip ${clip.status}`);
   console.log("ok  frontend page");
@@ -819,6 +1005,7 @@ try {
   await checkOpus(operator.token);
   await checkGap(operator.token);
   await checkChat(token);
+  await checkModeration(token, operator);
   await checkContent(token);
   await checkPage();
   if (process.exitCode) process.exit(process.exitCode);

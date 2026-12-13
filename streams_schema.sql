@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS streams (
 
 ALTER TABLE streams ADD COLUMN IF NOT EXISTS source TEXT;
 ALTER TABLE streams ADD COLUMN IF NOT EXISTS record BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE streams ADD COLUMN IF NOT EXISTS username TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS one_browser_stream_per_account
   ON streams (user_id) WHERE source = 'browser' AND ended_at IS NULL;
 
@@ -45,3 +46,32 @@ CREATE TABLE IF NOT EXISTS follows (
   PRIMARY KEY (follower_id, followee_id)
 );
 CREATE INDEX IF NOT EXISTS follows_followee ON follows (followee_id);
+
+CREATE TABLE IF NOT EXISTS moderation_alerts (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  stream_id TEXT,
+  user_id TEXT,
+  username TEXT,
+  content_type TEXT NOT NULL,
+  category TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  snippet TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  message_id TEXT,
+  room TEXT,
+  auto_action TEXT
+);
+CREATE INDEX IF NOT EXISTS moderation_alerts_open ON moderation_alerts (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS moderation_audit (
+  id UUID PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  actor_id TEXT,
+  actor_username TEXT,
+  actor_kind TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT,
+  reason TEXT
+);
+CREATE INDEX IF NOT EXISTS moderation_audit_created ON moderation_audit (created_at DESC);

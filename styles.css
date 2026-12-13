@@ -652,7 +652,7 @@ summary { min-height: 44px; display: flex; align-items: center; }
   html, body { overflow-x: hidden; }
   .brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
   .topbar { gap: 8px; padding: 0 8px; }
-  .top-actions { gap: 6px; }
+  .top-actions { gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .controls button { padding-inline: 10px; }
 }
 .player-meta, .stream-controls, .top-actions { min-width: 0; }
@@ -663,6 +663,21 @@ summary { min-height: 44px; display: flex; align-items: center; }
 .audience-list li > span:last-child { flex: none; white-space: nowrap; color: var(--muted); font-size: 0.82rem; }
 .audience-who { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .audience-who small { display: block; color: var(--muted); font-size: 0.78rem; }
+.safety-list { list-style: none; padding: 0; margin: 8px 0 18px; display: grid; gap: 8px; }
+.safety-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.safety-card p { margin: 0; overflow-wrap: anywhere; }
+.mod-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.severity-high { color: var(--danger-text); font-weight: 700; }
+.severity-medium { color: #ffd09a; font-weight: 700; }
+#safetyOpen[hidden] { display: none; }
+
 .avatar {
   width: 36px;
   height: 36px;

@@ -36,3 +36,15 @@ export async function getHistory(client, room) {
   const raw = await client.lRange(key, 0, HISTORY_MAX - 1);
   return raw.map((x) => JSON.parse(x)).reverse(); // oldest-first
 }
+
+export async function removeMessage(client, room, messageId) {
+  const key = `room:${room}:history`;
+  const raw = await client.lRange(key, 0, -1);
+  const kept = raw.filter((item) => {
+    try { return JSON.parse(item).id !== messageId; } catch { return true; }
+  });
+  if (kept.length === raw.length) return false;
+  await client.del(key);
+  for (const item of kept.slice().reverse()) await client.lPush(key, item);
+  return true;
+}

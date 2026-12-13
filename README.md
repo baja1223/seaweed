@@ -141,6 +141,18 @@ When a broadcast is actually live, the accounts come in over about 15 to 90 seco
 
 The player shows the follower count. A signed-in viewer can follow or unfollow. In **Operator controls**, **Live audience** lists the ten accounts and can turn joining on or off while the stack is running.
 
+## Safety monitor
+
+Auth also seeds one moderator account on every startup. A restart updates that same account instead of creating another. Sign in as `moderator` or `moderator@example.com`. The password is `MODERATOR_PASSWORD`. The local default is `moderator-local-change-me`, listed in `.env.example` next to `OPERATOR_PASSWORD`. Leave the password empty and the account keeps a random hash that is never printed. The page, the logs, and API responses do not include it. Production refuses the local default.
+
+The **Safety** button is shown to that moderator and to the operator. A normal viewer or streamer does not see it. The moderator does not see **Operator controls** and cannot turn the live audience on or off.
+
+Live titles, descriptions, and categories are checked when a broadcast starts. Lobby and other chat is checked as each message arrives. The check is a local rule list: illegal activity, explicit content, hate or harassment, scam and phishing links, and a severe message flood. No external API key is required. A later classifier can be added beside those rules.
+
+Every match is stored as an open alert with the time, stream, account, content type, category, severity, and a short snippet. A high-severity chat message is removed before anyone else sees it, and the alert stays open for review. The broadcast itself stays up until a person ends it.
+
+**Safety monitor** lists live broadcasts, the open alerts, suspended accounts, and an audit log. From an alert you can dismiss it, delete the chat message, end the broadcast, or suspend the account. A suspended account cannot go live or send chat, and a live broadcast of theirs is stopped. Unsuspend restores those actions. The audit log records the automatic removal and each of those actions with who did it, the target, the reason, and the time.
+
 ## Try it in the browser
 
 1. Open http://127.0.0.1:4173. The player starts on a standby clip. Its bar plays and pauses, seeks through a recording or a standby clip, and has volume, mute, picture-in-picture, and fullscreen. A live broadcast leaves the seek bar off.

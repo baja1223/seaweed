@@ -1,8 +1,8 @@
 # Public HTTPS in front of the same stack.
 # Point DNS at this machine, then from the repo root:
 #
-#   printf '\nSITE_ADDRESS=live.example.com\nJWT_ACCESS_SECRET=%s\nJWT_REFRESH_SECRET=%s\nOPERATOR_PASSWORD=%s\nPGPASSWORD=%s\n' \
-#     "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -base64 24)" "$(openssl rand -hex 24)" >> .env
+#   printf '\nSITE_ADDRESS=live.example.com\nJWT_ACCESS_SECRET=%s\nJWT_REFRESH_SECRET=%s\nOPERATOR_PASSWORD=%s\nMODERATOR_PASSWORD=%s\nPGPASSWORD=%s\n' \
+#     "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -base64 24)" "$(openssl rand -base64 24)" "$(openssl rand -hex 24)" >> .env
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 #
 # Caddy fetches a certificate for SITE_ADDRESS. Mongo, Redis, and Postgres stay on 127.0.0.1.
@@ -34,6 +34,9 @@ services:
       OPERATOR_USERNAME: ${OPERATOR_USERNAME:-operator}
       OPERATOR_EMAIL: ${OPERATOR_EMAIL:-operator@example.com}
       OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:?Set OPERATOR_PASSWORD to a password other than the local default}
+      MODERATOR_USERNAME: ${MODERATOR_USERNAME:-moderator}
+      MODERATOR_EMAIL: ${MODERATOR_EMAIL:-moderator@example.com}
+      MODERATOR_PASSWORD: ${MODERATOR_PASSWORD:?Set MODERATOR_PASSWORD to a password other than the local default}
 
   chat:
     environment:

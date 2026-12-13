@@ -8,7 +8,10 @@ const UserSchema = new mongoose.Schema({
   displayName: { type: String, maxlength: 40 },
   bio: { type: String, maxlength: 160 },
   avatarHue: { type: Number },
-  bot: { type: Boolean, default: false }
+  bot: { type: Boolean, default: false },
+  role: { type: String, enum: ["user", "moderator"], default: "user" },
+  suspended: { type: Boolean, default: false },
+  suspendedReason: { type: String, maxlength: 200, default: "" }
 }, { timestamps: true });
 
 export const User = mongoose.model("User", UserSchema);

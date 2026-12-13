@@ -5,6 +5,7 @@ const $ = (id) => document.getElementById(id);
 const video = $("video");
 let session;
 let socket;
+let safetyTimer = 0;
 let player;
 let selectedStream;
 const sharedClipId = location.pathname.match(/^\/clip\/([0-9a-f-]{36})$/i)?.[1] || "";
@@ -63,9 +64,14 @@ function setAccount(data) {
   $("chatSignIn").hidden = signedIn;
   $("logout").hidden = !signedIn;
   if (!signedIn) $("studio").hidden = true;
+  const canModerate = Boolean(session?.user.operator || session?.user.moderator);
   $("operator").hidden = !session?.user.operator;
+  $("safetyOpen").hidden = !canModerate;
+  if (!canModerate) closeSafety();
+  const roleLabel = session?.user.operator ? " (operator)" : session?.user.moderator ? " (moderator)" : "";
+  const suspendedLabel = session?.user.suspended ? " (suspended)" : "";
   $("authStatus").textContent = session
-    ? `Signed in as ${session.user.username}${session.user.operator ? " (operator)" : ""}`
+    ? `Signed in as ${session.user.username}${roleLabel}${suspendedLabel}`
     : "Watching as guest";
   $("joinForm").hidden = !session;
   $("sendForm").hidden = !session;
@@ -154,6 +160,7 @@ $("closeChat").addEventListener("click", () => setChatOpen(false));
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   if (!$("studio").hidden) closeStudio();
+  else if (!$("safety").hidden) closeSafety();
   else if (!$("account").hidden) $("account").hidden = true;
   else if (document.body.classList.contains("chat-open")) setChatOpen(false);
 });
@@ -178,6 +185,14 @@ function connectChat() {
   connection.onmessage = ({ data }) => {
     if (socket !== connection) return;
     const message = JSON.parse(data);
+    if (message.type === "delete") {
+      if (message.messageId) document.querySelector(`[data-message-id="${CSS.escape(message.messageId)}"]`)?.remove();
+      return;
+    }
+    if (message.type === "removed" || message.type === "error") {
+      $("chatStatus").textContent = message.error || message.reason || "A message was removed.";
+      return;
+    }
     const batch = message.type === "history";
     const messages = batch ? message.data : [message];
     const stick = batch || nearChatBottom();
@@ -211,6 +226,7 @@ function appendChat(item) {
   const grouped = Boolean(lastChat && lastChat.name === handle && when && lastChat.when && when - lastChat.when < 120000);
   const line = document.createElement("div");
   line.className = grouped ? "msg grouped" : "msg";
+  if (item.id) line.dataset.messageId = item.id;
   if (!grouped) {
     const who = document.createElement("strong");
     who.textContent = name;
@@ -704,6 +720,161 @@ async function refreshAudience() {
     $("audienceStatus").textContent = error.message;
   }
 }
+
+function closeSafety() {
+  $("safety").hidden = true;
+  if (safetyTimer) clearInterval(safetyTimer);
+  safetyTimer = 0;
+}
+function openSafety() {
+  if (!(session?.user.operator || session?.user.moderator)) return;
+  $("safety").hidden = false;
+  void refreshSafety();
+  if (!safetyTimer) safetyTimer = setInterval(() => { void refreshSafety(); }, 4000);
+}
+function safetyCard(title, body) {
+  const item = document.createElement("li");
+  item.className = "safety-card";
+  const heading = document.createElement("strong");
+  heading.textContent = title;
+  item.append(heading);
+  if (body) item.append(body);
+  return item;
+}
+function emptySafety(text) {
+  const item = document.createElement("li");
+  item.className = "hint";
+  item.textContent = text;
+  return item;
+}
+async function refreshSafety() {
+  if ($("safety").hidden || !(session?.user.operator || session?.user.moderator)) return;
+  try {
+    const [live, alerts, suspended, audit] = await Promise.all([
+      api("moderation/live", { authorized: true }),
+      api("moderation/alerts", { authorized: true }),
+      api("moderation/suspended", { authorized: true }),
+      api("moderation/audit", { authorized: true })
+    ]);
+    const streams = live.streams || [];
+    $("safetyLive").replaceChildren(...(streams.length ? streams.map((stream) => {
+      const copy = document.createElement("p");
+      const name = stream.username || "Broadcaster";
+      const viewers = stream.viewers || 0;
+      copy.textContent = `${name} · ${viewers === 1 ? "1 watching" : `${viewers} watching`} · ${stream.alerts || 0} open alerts`;
+      const actions = document.createElement("div");
+      actions.className = "mod-actions";
+      const watchBtn = document.createElement("button");
+      watchBtn.type = "button";
+      watchBtn.textContent = "Watch";
+      watchBtn.addEventListener("click", () => {
+        closeSafety();
+        holdPlayback = "";
+        watch(stream);
+      });
+      const endBtn = document.createElement("button");
+      endBtn.type = "button";
+      endBtn.className = "danger";
+      endBtn.textContent = "End stream";
+      endBtn.addEventListener("click", () => moderate("moderation/streams/" + stream.id + "/end", { reason: "Ended from the live list" }, endBtn));
+      actions.append(watchBtn, endBtn);
+      const card = safetyCard(stream.title || "Untitled", copy);
+      card.append(actions);
+      return card;
+    }) : [emptySafety("No broadcasts are live.")]));
+    const openAlerts = alerts.alerts || [];
+    $("safetyAlerts").replaceChildren(...(openAlerts.length ? openAlerts.map((alert) => {
+      const copy = document.createElement("p");
+      const when = alert.createdAt ? new Date(alert.createdAt).toLocaleString() : "";
+      copy.textContent = `${alert.username || "Account"} · ${alert.contentType || "item"} · ${when}`;
+      const snippet = document.createElement("p");
+      snippet.textContent = alert.snippet || "";
+      const severity = document.createElement("p");
+      severity.className = alert.severity === "high" ? "severity-high" : "severity-medium";
+      severity.textContent = `${alert.severity || "medium"} · ${alert.reason || alert.category}`;
+      const actions = document.createElement("div");
+      actions.className = "mod-actions";
+      const dismiss = document.createElement("button");
+      dismiss.type = "button";
+      dismiss.textContent = "Dismiss";
+      dismiss.addEventListener("click", () => moderate(`moderation/alerts/${alert.id}/dismiss`, {}, dismiss));
+      actions.append(dismiss);
+      if (alert.messageId && alert.room) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "danger";
+        remove.textContent = "Delete message";
+        remove.addEventListener("click", () => moderate("moderation/messages/delete", {
+          room: alert.room, messageId: alert.messageId, alertId: alert.id
+        }, remove));
+        actions.append(remove);
+      }
+      if (alert.streamId) {
+        const end = document.createElement("button");
+        end.type = "button";
+        end.className = "danger";
+        end.textContent = "End stream";
+        end.addEventListener("click", () => moderate(`moderation/streams/${alert.streamId}/end`, { reason: alert.category }, end));
+        actions.append(end);
+      }
+      if (alert.userId) {
+        const suspend = document.createElement("button");
+        suspend.type = "button";
+        suspend.textContent = "Suspend";
+        suspend.addEventListener("click", () => moderate(`moderation/users/${alert.userId}/suspension`, {
+          suspended: true, reason: alert.category
+        }, suspend));
+        actions.append(suspend);
+      }
+      const card = safetyCard(alert.category || "Alert", copy);
+      card.append(severity, snippet, actions);
+      return card;
+    }) : [emptySafety("No open alerts.")]));
+    const held = suspended.accounts || [];
+    $("safetySuspended").replaceChildren(...(held.length ? held.map((account) => {
+      const actions = document.createElement("div");
+      actions.className = "mod-actions";
+      const restore = document.createElement("button");
+      restore.type = "button";
+      restore.textContent = "Unsuspend";
+      restore.addEventListener("click", () => moderate(`moderation/users/${account.id}/suspension`, {
+        suspended: false, reason: "Restored from the safety monitor"
+      }, restore));
+      actions.append(restore);
+      const card = safetyCard(account.username || account.id, null);
+      card.append(actions);
+      return card;
+    }) : [emptySafety("Nobody is suspended.")]));
+    const entries = audit.audit || [];
+    $("safetyAudit").replaceChildren(...(entries.length ? entries.map((entry) => {
+      const copy = document.createElement("p");
+      const when = entry.createdAt ? new Date(entry.createdAt).toLocaleString() : "";
+      copy.textContent = `${entry.actorUsername || entry.actorKind || "Safety monitor"} · ${entry.target || ""} · ${when}`;
+      const reason = document.createElement("p");
+      reason.textContent = entry.reason || "";
+      const card = safetyCard(entry.action || "Action", copy);
+      if (entry.reason) card.append(reason);
+      return card;
+    }) : [emptySafety("No moderation actions yet.")]));
+    $("safetyStatus").textContent = `${streams.length} live. ${openAlerts.length} open alerts.`;
+  } catch (error) {
+    $("safetyStatus").textContent = error.message;
+  }
+}
+async function moderate(path, body, button) {
+  if (button) button.disabled = true;
+  try {
+    await api(path, { authorized: true, body });
+    await refreshSafety();
+  } catch (error) {
+    $("safetyStatus").textContent = error.message;
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+$("safetyOpen").addEventListener("click", openSafety);
+$("closeSafety").addEventListener("click", closeSafety);
+$("closeSafetyBtn").addEventListener("click", closeSafety);
 
 $("audienceToggle").addEventListener("change", async () => {
   if (!session?.user?.operator) return;

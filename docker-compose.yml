@@ -66,6 +66,9 @@ services:
       OPERATOR_EMAIL: ${OPERATOR_EMAIL:-operator@example.com}
       OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-operator-local-change-me}
       OPERATOR_USER_ID: ${OPERATOR_USER_ID:-}
+      MODERATOR_USERNAME: ${MODERATOR_USERNAME:-moderator}
+      MODERATOR_EMAIL: ${MODERATOR_EMAIL:-moderator@example.com}
+      MODERATOR_PASSWORD: ${MODERATOR_PASSWORD:-moderator-local-change-me}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev_internal_token_change_me}
       BOT_PASSWORD: ${BOT_PASSWORD:-}
     depends_on:
@@ -91,6 +94,11 @@ services:
       CHAT_PORT: 4001
       REDIS_URL: redis://redis:6379
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev_access_secret_change_me}
+      AUTH_HOST: auth
+      AUTH_PORT: 4000
+      STREAMS_HOST: streams
+      STREAMS_PORT: 4002
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev_internal_token_change_me}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://127.0.0.1:4173,http://localhost:4173}
     depends_on:
       redis:

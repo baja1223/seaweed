@@ -7,6 +7,8 @@ import routes from "./streams_routes.js";
 import { initSchema } from "./streams_db.js";
 import { backfillRecordings, sendClipFile, sendRecordingFile } from "./streams_library.js";
 import { startAudience } from "./streams_audience.js";
+import { receiveIncident } from "./streams_moderation.js";
+import { internalAuthorized } from "./internal_token.js";
 import { assertProductionSecrets, corsOrigin, err, log, requireEnv } from "./Common Utilities.js";
 
 requireEnv(["PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD", "JWT_ACCESS_SECRET"]);
@@ -19,6 +21,10 @@ app.use(morgan("dev"));
 app.use(express.json());
 
 app.get("/health", (_, res) => res.json({ ok: true, service: "streams" }));
+app.post("/internal/moderation/incidents", (req, res, next) => {
+  if (!internalAuthorized(req.get("x-internal-token"))) return res.sendStatus(403);
+  Promise.resolve(receiveIncident(req, res)).catch(next);
+});
 app.get("/recordings/:id/final.mp4", (req, res, next) => sendRecordingFile(req, res).catch(next));
 app.get("/clips/:name", (req, res, next) => Promise.resolve(sendClipFile(req, res)).catch(next));
 app.use("/api", routes);

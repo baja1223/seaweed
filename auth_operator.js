@@ -28,12 +28,17 @@ export function isOperator(user) {
   return false;
 }
 
+export function isModerator(user) {
+  return isOperator(user) || user?.role === "moderator";
+}
+
 export function accessPayload(user) {
   return {
     sub: user._id.toString(),
     username: user.username,
     email: user.email,
-    operator: isOperator(user)
+    operator: isOperator(user),
+    moderator: isModerator(user)
   };
 }
 

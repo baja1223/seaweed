@@ -1,7 +1,7 @@
 import bcrypt from "bcrypt";
 import { User } from "./auth_models.js";
 import { signAccess, signRefresh } from "./common_jwt.js";
-import { accessPayload, isOperator } from "./auth_operator.js";
+import { accessPayload, isModerator, isOperator } from "./auth_operator.js";
 
 import { audit } from "./local/audit.js";
 import { err, log } from "./Common Utilities.js";
@@ -11,7 +11,9 @@ const account = (user) => ({
   username: user.username,
   email: user.email,
   author: user.author,
-  operator: isOperator(user)
+  operator: isOperator(user),
+  moderator: isModerator(user),
+  suspended: user.suspended === true
 });
 
 export async function register(req, res) {
