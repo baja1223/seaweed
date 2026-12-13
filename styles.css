@@ -102,8 +102,10 @@ input, select {
 input::placeholder { color: #8d8d9a; }
 
 label { display: grid; gap: 6px; color: var(--muted); font-size: 0.86rem; }
+label.checkbox,
 form .checkbox { display: flex; align-items: center; gap: 0.45rem; color: var(--text); }
-form .checkbox input { width: auto; }
+label.checkbox input,
+form .checkbox input { width: auto; min-height: 0; padding: 0; }
 
 .hint { color: var(--muted); font-size: 0.9rem; margin: 8px 0 0; }
 .hint code, .credit a { color: var(--accent-soft); }
@@ -534,6 +536,7 @@ details form { margin-top: 10px; }
 .seek { flex: 1 1 140px; }
 .vol { flex: 0 1 120px; }
 .seek input, .vol input { height: 44px; accent-color: var(--accent-soft); }
+label.checkbox,
 form .checkbox { min-height: 44px; }
 summary { min-height: 44px; display: flex; align-items: center; }
 
@@ -653,6 +656,23 @@ summary { min-height: 44px; display: flex; align-items: center; }
   .controls button { padding-inline: 10px; }
 }
 .player-meta, .stream-controls, .top-actions { min-width: 0; }
+
+.fanbase { display: flex; align-items: center; gap: 10px; margin: 8px 0 0; }
+.audience-list { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
+.audience-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 44px; }
+.audience-list li > span:last-child { flex: none; white-space: nowrap; color: var(--muted); font-size: 0.82rem; }
+.audience-who { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.audience-who small { display: block; color: var(--muted); font-size: 0.78rem; }
+.avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  color: #fff;
+  font-weight: 700;
+}
 
 @media (prefers-reduced-motion: reduce) {
   button, .skeleton { transition: none; animation: none; }

@@ -1,6 +1,9 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { pool } from "./streams_db.js";
 import { verifyAccess } from "./common_jwt.js";
+import { snapshotLive } from "./streams_live.js";
+import { audienceViewers } from "./streams_audience.js";
+import { followerCountMap } from "./follows.js";
 import { audit } from "./local/audit.js";
 import { clipLive, clipRecording, finalizeRecording, removeClipFile, removeRecordingFiles, setMediaRecord, wantsRecording } from "./streams_library.js";
 
@@ -170,25 +173,19 @@ export async function authorizeMedia(req, res) {
 }
 
 export async function listStreams(_req, res) {
-  const { rows } = await pool.query(
-    `SELECT id, title, started_at AS "startedAt" FROM streams
-     WHERE ended_at IS NULL AND (source IS NOT NULL OR user_id = $1)
-     ORDER BY started_at DESC`, [process.env.OPERATOR_USER_ID ?? null]
-  );
-  const endpoint = process.env.MEDIA_CONTROL_URL;
-  if (!endpoint || rows.length === 0) return res.json({ streams: endpoint ? [] : rows });
-
-  try {
-    const response = await fetch(new URL("/v3/paths/list?itemsPerPage=10000", endpoint), {
-      signal: AbortSignal.timeout(1500)
-    });
-    if (!response.ok) throw new Error("Media status unavailable.");
-    const { items } = await response.json();
-    const publishing = new Set(items.filter((path) => path.ready).map((path) => path.name));
-    return res.json({ streams: rows.filter(({ id }) => publishing.has(id)) });
-  } catch {
-    return res.json({ streams: [] });
-  }
+  const snapshot = await snapshotLive();
+  const live = Array.isArray(snapshot.live) ? snapshot.live : [];
+  const counts = await followerCountMap(live.map((stream) => stream.userId));
+  res.json({
+    streams: live.map((stream) => ({
+      id: stream.id,
+      title: stream.title,
+      startedAt: stream.startedAt,
+      userId: stream.userId,
+      viewers: audienceViewers(stream.id),
+      followers: counts.get(stream.userId) || 0
+    }))
+  });
 }
 
 export async function manageStreams(req, res) {

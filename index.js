@@ -85,6 +85,8 @@ function setAccount(data) {
   }
   syncClipControls();
   void refreshLibrary();
+  void syncFanbase();
+  void refreshAudience();
 }
 
 for (const action of ["login", "register"]) {
@@ -203,15 +205,16 @@ function formatClock(value) {
 }
 
 function appendChat(item) {
-  const name = item.user?.username || "Guest";
+  const handle = item.user?.username || "Guest";
+  const name = item.user?.displayName || handle;
   const when = item.ts ? new Date(item.ts) : null;
-  const grouped = Boolean(lastChat && lastChat.name === name && when && lastChat.when && when - lastChat.when < 120000);
+  const grouped = Boolean(lastChat && lastChat.name === handle && when && lastChat.when && when - lastChat.when < 120000);
   const line = document.createElement("div");
   line.className = grouped ? "msg grouped" : "msg";
   if (!grouped) {
     const who = document.createElement("strong");
     who.textContent = name;
-    who.style.color = chatColor(name);
+    who.style.color = chatColor(handle);
     const time = document.createElement("time");
     time.dateTime = when ? when.toISOString() : "";
     time.textContent = formatClock(when);
@@ -225,7 +228,7 @@ function appendChat(item) {
   body.textContent = item.text;
   line.append(body);
   $("history").append(line);
-  lastChat = { name, when: when || lastChat?.when || null };
+  lastChat = { name: handle, when: when || lastChat?.when || null };
 }
 
 function nearChatBottom() {
@@ -607,16 +610,123 @@ function syncBadge() {
 
 new MutationObserver(syncBadge).observe($("playerStatus"), { childList: true, characterData: true, subtree: true });
 
+function writeLiveStatus() {
+  if (standby || !selectedStream) return;
+  const via = whepPeer ? "Low-latency WebRTC" : "HLS";
+  const viewers = selectedStream.viewers || 0;
+  const people = viewers === 1 ? "1 watching" : `${viewers} watching`;
+  $("playerStatus").textContent = `Live: ${selectedStream.title}. ${people}. Unmute for sound. ${via}.`;
+}
+
+function watchLabel(stream) {
+  const viewers = stream.viewers || 0;
+  const people = viewers === 1 ? "1 watching" : `${viewers} watching`;
+  return `Watch ${stream.title} · ${people}`;
+}
+
+let fanbaseFor = "";
+async function syncFanbase() {
+  const stream = !standby && selectedStream?.userId ? selectedStream : null;
+  const box = $("fanbase");
+  if (!stream) {
+    box.hidden = true;
+    fanbaseFor = "";
+    return;
+  }
+  box.hidden = false;
+  const count = stream.followers || 0;
+  $("followerCount").textContent = count === 1 ? "1 follower" : `${count} followers`;
+  const button = $("followBtn");
+  const mine = Boolean(session?.user?.id && session.user.id === stream.userId);
+  button.hidden = !session || mine;
+  if (!session || mine) return;
+  if (fanbaseFor === stream.userId && button.dataset.following) return;
+  fanbaseFor = stream.userId;
+  try {
+    const state = await api(`follows/${stream.userId}`, { authorized: true });
+    if (selectedStream?.userId !== stream.userId) return;
+    button.textContent = state.following ? "Following" : "Follow";
+    button.dataset.following = state.following ? "1" : "0";
+    button.setAttribute("aria-pressed", state.following ? "true" : "false");
+  } catch {
+    button.hidden = true;
+  }
+}
+
+$("followBtn").addEventListener("click", async () => {
+  const id = selectedStream?.userId;
+  if (!id || !session) return;
+  const following = $("followBtn").dataset.following === "1";
+  $("followBtn").disabled = true;
+  try {
+    await api(`follows/${id}`, { authorized: true, method: following ? "DELETE" : "POST" });
+    fanbaseFor = "";
+    await refreshStreams();
+  } catch (error) {
+    $("playerStatus").textContent = error.message;
+  } finally {
+    $("followBtn").disabled = false;
+  }
+});
+
+let audienceSaving = false;
+async function refreshAudience() {
+  if (!session?.user?.operator || audienceSaving) return;
+  try {
+    const report = await api("audience", { authorized: true });
+    $("audienceToggle").checked = Boolean(report.enabled);
+    const watching = (report.accounts || []).filter((account) => account.watching).length;
+    $("audienceStatus").textContent = report.enabled
+      ? `${report.accounts.length} accounts. ${watching} in a live stream.`
+      : `${report.accounts.length} accounts. Joining is off.`;
+    $("audienceList").replaceChildren(...(report.accounts || []).map((account) => {
+      const item = document.createElement("li");
+      const who = document.createElement("span");
+      who.className = "audience-who";
+      const avatar = document.createElement("span");
+      avatar.className = "avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      avatar.style.background = `hsl(${Number(account.avatarHue) || 220} 42% 42%)`;
+      avatar.textContent = (account.displayName || account.username || "?").slice(0, 1);
+      const name = document.createElement("span");
+      const title = document.createElement("strong");
+      title.textContent = account.displayName || account.username;
+      const bio = document.createElement("small");
+      bio.textContent = account.bio || "";
+      name.append(title, bio);
+      who.append(avatar, name);
+      const state = document.createElement("span");
+      state.textContent = `${account.watching ? "Watching" : "Idle"} · ${account.follows || 0} following`;
+      item.append(who, state);
+      return item;
+    }));
+  } catch (error) {
+    $("audienceStatus").textContent = error.message;
+  }
+}
+
+$("audienceToggle").addEventListener("change", async () => {
+  if (!session?.user?.operator) return;
+  audienceSaving = true;
+  const enabled = $("audienceToggle").checked;
+  try {
+    await api("audience", { authorized: true, body: { enabled } });
+  } catch (error) {
+    $("audienceStatus").textContent = error.message;
+    $("audienceToggle").checked = !enabled;
+  } finally {
+    audienceSaving = false;
+    void refreshAudience();
+  }
+});
+
 video.addEventListener("playing", () => {
   if (standby) {
     standbyFailures = 0;
     const clip = clips[standbyOrder[standbyPos]];
     $("playerStatus").textContent = playbackNotice || `Standby ${standbyPos + 1}/${clips.length}: ${clip.title}`;
     playbackNotice = "";
-  } else if (selectedStream) {
-    const via = whepPeer ? "Low-latency WebRTC" : "HLS";
-    $("playerStatus").textContent = `Live: ${selectedStream.title}. Unmute for sound. ${via}.`;
-  }
+  } else if (selectedStream) writeLiveStatus();
 });
 $("nextClip").addEventListener("click", () => {
   if (!standby) return;
@@ -639,14 +749,25 @@ async function refreshStreams() {
       if (!streams.some((stream) => stream.id === id)) unplayableUntil.delete(id);
     }
     $("offlineNote").hidden = streams.length > 0;
+    const fresh = streams.find(({ id }) => id === selectedStream?.id);
+    if (fresh) selectedStream = fresh;
+    if ($("playerStatus").textContent.startsWith("Live:")) writeLiveStatus();
+    void syncFanbase();
+    if (session?.user?.operator) void refreshAudience();
     const ids = streams.map(({ id }) => id).join(",");
-    if (displayedStreamIds === ids) return;
+    if (displayedStreamIds === ids) {
+      const buttons = [...$("streamsList").querySelectorAll("button")];
+      if (buttons.length === streams.length) {
+        streams.forEach((stream, index) => { buttons[index].textContent = watchLabel(stream); });
+      }
+      return;
+    }
     displayedStreamIds = ids;
     const focusWasInList = $("streamsList").contains(document.activeElement);
     $("streamsList").replaceChildren(...streams.map((stream) => {
       const item = document.createElement("li");
       const button = document.createElement("button");
-      button.textContent = `Watch ${stream.title}`;
+      button.textContent = watchLabel(stream);
       button.addEventListener("click", () => {
         holdPlayback = "";
         watch(stream);

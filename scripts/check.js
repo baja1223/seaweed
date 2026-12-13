@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { readdir, writeFile } from "node:fs/promises";
 import "./standby.test.js";
+import "./bots.test.js";
 
 const authUrl = process.env.AUTH_URL || "http://127.0.0.1:4000";
 const chatHealthUrl = process.env.CHAT_HEALTH_URL || "http://127.0.0.1:4001";
@@ -144,7 +145,7 @@ async function checkOperator() {
   const listed = await json(`${frontendUrl}/api/streams`);
   assert(!listed.body.streams?.some((stream) => stream.id === started.body.id), "operator stream was listed before the encoder connected");
   console.log("ok  operator login and unpublished stream stays offline");
-  return { token: loggedIn.body.accessToken, stream: started.body };
+  return { token: loggedIn.body.accessToken, userId: String(loggedIn.body.user.id), stream: started.body };
 }
 
 function connectChat(token, room) {
@@ -230,7 +231,7 @@ async function checkPage() {
   const response = await fetch(frontendUrl);
   const html = await response.text();
   assert(response.ok, `frontend page ${response.status}`);
-  for (const marker of ["loginForm", "registerForm", "history", "goLiveBtn", "goLiveOpen", "cameraSelect", "recordBroadcast", "streamsList", "recordingsList", "clipsList", "nextClip", "chatPanel", "liveBadge", "playPause", "muteToggle", "volume", "fullBtn", "micMeter", "studioSteps", "chatEmpty", "offlineNote"]) {
+  for (const marker of ["loginForm", "registerForm", "history", "goLiveBtn", "goLiveOpen", "cameraSelect", "recordBroadcast", "streamsList", "recordingsList", "clipsList", "nextClip", "chatPanel", "liveBadge", "playPause", "muteToggle", "volume", "fullBtn", "micMeter", "studioSteps", "chatEmpty", "offlineNote", "followBtn", "fanbase", "followerCount", "audienceToggle"]) {
     assert(html.includes(marker), `page missing ${marker}`);
   }
   assert(!html.includes('src="/hls.js"'), "the HLS player is still on the first load");
@@ -243,6 +244,7 @@ async function checkPage() {
   assert(source.includes("standby_playlist.js") && source.includes("leaveStandby") && source.includes("STANDBY_SWITCH_MS"), "standby rotation is missing from the page");
   assert(source.includes("canDelete") && source.includes("This clip was deleted.") && source.includes("window.confirm"), "delete confirmation is missing from the page");
   assert(source.includes('script.src = "/hls.js"') && source.includes("requestFullscreen"), "player controls or the deferred HLS loader are missing");
+  assert(source.includes("follows/") && source.includes("audienceToggle") && !source.includes("BOT_PASSWORD"), "audience controls are missing from the page");
   const css = await fetch(`${frontendUrl}/styles.css`);
   const cssText = await css.text();
   assert(css.ok && cssText.includes("--accent") && cssText.includes("chat-rail") && cssText.includes("catalog") && cssText.includes("Outfit") && cssText.includes(".controls") && cssText.includes(".empty"), `styles ${css.status}`);
@@ -397,6 +399,90 @@ async function assertRange(url) {
   assert(Number(response.headers.get("content-length")) === 2, `range content-length ${response.headers.get("content-length")}`);
 }
 
+async function checkAudience(operator, publicToken) {
+  const headers = authHeaders(operator.token, false);
+  const first = await json(`${frontendUrl}/api/audience`, { headers });
+  assert(first.response.ok && first.body.enabled === true && first.body.accounts?.length === 10, `audience ${first.response.status} ${JSON.stringify(first.body)}`);
+  const names = first.body.accounts.map((account) => account.username);
+  assert(new Set(names).size === 10, "audience usernames are not unique");
+  const dumped = JSON.stringify(first.body);
+  assert(!dumped.includes("password") && !dumped.includes("@") && !/\bbot\b/i.test(dumped), "audience status exposed a secret or a bot label");
+  assert(first.body.accounts.every((account) => account.displayName && account.bio), "an audience account is missing its profile");
+  const second = await json(`${frontendUrl}/api/audience`, { headers });
+  assert(JSON.stringify(second.body.accounts.map((account) => account.username)) === JSON.stringify(names), "audience seed changed between reads");
+  const denied = await json(`${frontendUrl}/api/audience`, { headers: authHeaders(publicToken, false) });
+  assert(denied.response.status === 403, `public audience ${denied.response.status}`);
+  const missing = await json(`${frontendUrl}/api/audience`);
+  assert(missing.response.status === 401, `guest audience ${missing.response.status}`);
+  const off = await json(`${frontendUrl}/api/audience`, {
+    method: "POST",
+    headers: authHeaders(operator.token),
+    body: JSON.stringify({ enabled: false })
+  });
+  assert(off.response.ok && off.body.enabled === false, `audience toggle off ${off.response.status} ${JSON.stringify(off.body)}`);
+  const on = await json(`${frontendUrl}/api/audience`, {
+    method: "POST",
+    headers: authHeaders(operator.token),
+    body: JSON.stringify({ enabled: true })
+  });
+  assert(on.response.ok && on.body.enabled === true, `audience toggle on ${on.response.status}`);
+  assert(/^[a-f0-9]{24}$/.test(operator.userId), `operator id ${operator.userId}`);
+  const followed = await json(`${frontendUrl}/api/follows/${operator.userId}`, {
+    method: "POST",
+    headers: authHeaders(publicToken)
+  });
+  assert(followed.response.ok && followed.body.following === true && followed.body.count >= 1, `follow ${followed.response.status} ${JSON.stringify(followed.body)}`);
+  const unfollowed = await json(`${frontendUrl}/api/follows/${operator.userId}`, {
+    method: "DELETE",
+    headers: authHeaders(publicToken, false)
+  });
+  assert(unfollowed.response.ok && unfollowed.body.following === false, `unfollow ${unfollowed.response.status} ${JSON.stringify(unfollowed.body)}`);
+  console.log("ok  audience accounts stay seeded and the operator can toggle them");
+  return first.body.accounts;
+}
+
+async function checkEngagement(operator, streamId) {
+  const names = new Set(operator.accounts.map((account) => account.username));
+  await waitUntil("an audience account joined", async () => {
+    const listed = await json(`${frontendUrl}/api/streams`);
+    const stream = listed.body.streams?.find((item) => item.id === streamId);
+    if (!stream) return "stream dropped";
+    if (Object.hasOwn(stream, "bot")) return "public stream was marked bot";
+    return (stream.viewers || 0) >= 1 ? true : `viewers ${stream.viewers}`;
+  }, 40000);
+  await waitUntil("an audience account followed", async () => {
+    const state = await json(`${frontendUrl}/api/follows/${operator.userId}`);
+    return (state.body.count || 0) >= 1 ? true : `followers ${state.body.count}`;
+  }, 20000);
+  const chat = connectChat(operator.token, "lobby");
+  await chat.opened;
+  await chat.until((messages) => messages.some((payload) => {
+    const lines = payload.type === "history" ? payload.data || [] : [payload];
+    return lines.some((line) => names.has(line.user?.username) && !/\bbot\b/i.test(`${line.user?.displayName || ""} ${line.text || ""}`));
+  }), 45000);
+  chat.socket.close();
+  const off = await json(`${frontendUrl}/api/audience`, {
+    method: "POST",
+    headers: authHeaders(operator.token),
+    body: JSON.stringify({ enabled: false })
+  });
+  assert(off.response.ok && off.body.enabled === false, `audience off during live ${off.response.status}`);
+  await waitUntil("audience left when turned off", async () => {
+    const listed = await json(`${frontendUrl}/api/streams`);
+    const stream = listed.body.streams?.find((item) => item.id === streamId);
+    const report = await json(`${frontendUrl}/api/audience`, { headers: authHeaders(operator.token, false) });
+    const watching = report.body.accounts?.some((account) => account.watching);
+    return (stream?.viewers || 0) === 0 && !watching ? true : `viewers ${stream?.viewers} watching ${watching}`;
+  }, 8000);
+  const on = await json(`${frontendUrl}/api/audience`, {
+    method: "POST",
+    headers: authHeaders(operator.token),
+    body: JSON.stringify({ enabled: true })
+  });
+  assert(on.response.ok && on.body.enabled === true, `audience back on ${on.response.status}`);
+  console.log("ok  audience joins, chats, follows, and leaves when turned off");
+}
+
 async function checkLive(operator, publicToken) {
   const { id, streamKey } = operator.stream;
   const playback = await authorize({ action: "playback", path: id, protocol: "hls" });
@@ -413,7 +499,7 @@ async function checkLive(operator, publicToken) {
     "-f", "lavfi", "-i", "testsrc=size=320x180:rate=15",
     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "15",
-    "-c:a", "aac", "-b:a", "64k", "-t", "60",
+    "-c:a", "aac", "-b:a", "64k", "-t", "120",
     "-f", "flv", `rtmp://127.0.0.1:1935/${id}?key=${streamKey}`
   ], { detached: true, stdio: ["ignore", "ignore", "pipe"] });
   let encoderLog = "";
@@ -426,6 +512,7 @@ async function checkLive(operator, publicToken) {
       return encoder.exitCode === null ? "not listed yet" : `ffmpeg exited ${encoder.exitCode}: ${encoderLog.slice(-400)}`;
     });
     console.log("ok  publishing marks the stream live");
+    await checkEngagement(operator, id);
     await waitUntil("hls playlist", async () => {
       const media = await playlistMedia(`${frontendUrl}/${id}/index.m3u8`);
       return media === true ? true : media.detail;
@@ -462,6 +549,10 @@ async function checkLive(operator, publicToken) {
   const playlist = await fetch(`${frontendUrl}/${id}/index.m3u8`);
   assert(!playlist.ok, `hls stayed available after the stream ended (${playlist.status})`);
   console.log("ok  ending the stream marks it offline");
+  await waitUntil("audience left the ended stream", async () => {
+    const report = await json(`${frontendUrl}/api/audience`, { headers: authHeaders(operator.token, false) });
+    return report.body.accounts?.every((account) => !account.watching) ? true : "still watching";
+  }, 8000);
   const listedRecordings = await json(`${frontendUrl}/api/recordings`, { headers: authHeaders(operator.token, false) });
   assert(listedRecordings.body.recordings?.some((item) => item.id === recording.id && item.owned === true && item.canDelete === true), "recording missing from past streams");
   const playbackUrl = `${frontendUrl}/recordings/${id}/final.mp4`;
@@ -721,6 +812,7 @@ try {
   await checkHealth();
   const token = await checkAuth();
   const operator = await checkOperator();
+  operator.accounts = await checkAudience(operator, token);
   const browserStream = await checkStreams(token);
   await checkPublish(token, browserStream);
   await checkLive(operator, token);

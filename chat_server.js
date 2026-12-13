@@ -59,7 +59,8 @@ wss.on("connection", async (ws, req) => {
     if (!room || !token) return ws.close(1008, "room and token required");
 
     const decoded = verifyAccess(token); // throws if invalid
-    ws._user = { id: decoded.sub, username: decoded.username };
+    const displayName = typeof decoded.displayName === "string" ? decoded.displayName.replace(/\s+/g, " ").trim().slice(0, 40) : "";
+    ws._user = { id: decoded.sub, username: decoded.username, displayName: displayName || decoded.username };
     joinRoom(ws, room);
 
     ws.on("message", async (buf) => {
@@ -70,7 +71,7 @@ wss.on("connection", async (ws, req) => {
       const msg = {
         type: "message",
         room,
-        user: { id: ws._user.id, username: ws._user.username },
+        user: { id: ws._user.id, username: ws._user.username, displayName: ws._user.displayName },
         text,
         ts: Date.now()
       };

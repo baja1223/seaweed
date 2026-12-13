@@ -93,7 +93,7 @@ function proxy(target) {
 
 app.use(/^\/api\/auth\/(register|login|refresh|profile)$/, proxy(auth));
 app.use(/^\/api\/content(?:\/.*)?$/, proxy(content));
-app.use(/^\/api\/(streams|stream\/(start|end|manage|record)|recordings(?:\/[0-9a-f-]+)?|clips(?:\/[0-9a-f-]+)?)$/, proxy(streams));
+app.use(/^\/api\/(streams|stream\/(start|end|manage|record)|recordings(?:\/[0-9a-f-]+)?|clips(?:\/[0-9a-f-]+)?|audience|follows\/[a-f0-9]{24})$/, proxy(streams));
 const mediaWebRtc = { host: process.env.MEDIA_WHIP_HOST || "127.0.0.1", port: Number(process.env.MEDIA_WHIP_PORT || 8889) };
 const mediaHls = { host: process.env.MEDIA_HLS_HOST || "127.0.0.1", port: Number(process.env.MEDIA_HLS_PORT || 8888) };
 const mediaPlayback = { host: process.env.MEDIA_PLAYBACK_HOST || "127.0.0.1", port: Number(process.env.MEDIA_PLAYBACK_PORT || 9996) };

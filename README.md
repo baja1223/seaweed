@@ -131,6 +131,16 @@ Login does not use a cookie. The page stores the token in memory and calls `/api
 
 Anyone else uses **Create account**. That signup is a normal viewer. It can chat and create a browser stream key. It cannot open **Operator controls**.
 
+## Live audience
+
+Auth seeds ten viewer accounts on startup. The seed is idempotent: a restart does not create duplicates. Each account has a display name, a short bio, and a colored initial. They are marked internally so the app can tell them from people who signed up. Chat and the viewer count do not label them.
+
+Their passwords are random hashes unless `BOT_PASSWORD` is set in the environment. The password is never printed and never sent to the page. `BOT_ENGAGEMENT_ENABLED` defaults to on. Set it to `false` to seed the accounts without joining streams.
+
+When a broadcast is actually live, the accounts come in over about 15 to 90 seconds. The watching count climbs and dips a little instead of jumping all at once. They say hello, react, and ask the occasional question in the lobby, and each one follows that streamer a single time. Ending the broadcast or turning the audience off closes their chat connections and drops them from the count.
+
+The player shows the follower count. A signed-in viewer can follow or unfollow. In **Operator controls**, **Live audience** lists the ten accounts and can turn joining on or off while the stack is running.
+
 ## Try it in the browser
 
 1. Open http://127.0.0.1:4173. The player starts on a standby clip. Its bar plays and pauses, seeks through a recording or a standby clip, and has volume, mute, picture-in-picture, and fullscreen. A live broadcast leaves the seek bar off.

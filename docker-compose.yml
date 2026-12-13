@@ -66,6 +66,8 @@ services:
       OPERATOR_EMAIL: ${OPERATOR_EMAIL:-operator@example.com}
       OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-operator-local-change-me}
       OPERATOR_USER_ID: ${OPERATOR_USER_ID:-}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev_internal_token_change_me}
+      BOT_PASSWORD: ${BOT_PASSWORD:-}
     depends_on:
       mongo:
         condition: service_healthy
@@ -122,6 +124,12 @@ services:
       MEDIA_PLAYBACK_URL: http://media:9996
       RECORDINGS_DIR: /recordings
       CLIPS_DIR: /clips
+      AUTH_HOST: auth
+      AUTH_PORT: 4000
+      CHAT_HOST: chat
+      CHAT_PORT: 4001
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev_internal_token_change_me}
+      BOT_ENGAGEMENT_ENABLED: ${BOT_ENGAGEMENT_ENABLED:-true}
     user: "0:0"
     command: ["sh", "-c", "mkdir -p /recordings /clips && chmod 777 /recordings /clips && exec node streams_server.js"]
     volumes:
@@ -129,6 +137,10 @@ services:
       - ./media/clips:/clips
     depends_on:
       postgres:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+      chat:
         condition: service_healthy
     ports:
       - "127.0.0.1:4002:4002"

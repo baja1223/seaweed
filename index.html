@@ -48,6 +48,10 @@
           <div class="player-copy">
             <h1 id="watchHeading">Watch live</h1>
             <p id="playerStatus" role="status">Looking for streams…</p>
+            <p id="fanbase" class="fanbase" hidden>
+              <span id="followerCount">0 followers</span>
+              <button id="followBtn" class="secondary" type="button" hidden>Follow</button>
+            </p>
             <p id="standbyCredit" class="credit" hidden></p>
           </div>
           <div class="stream-controls">
@@ -200,6 +204,12 @@
         </form>
         <p id="operatorStatus" class="hint" role="status"></p>
         <div id="broadcasts" class="stack"></div>
+        <div id="audienceBox">
+          <h3>Live audience</h3>
+          <label class="checkbox"><input id="audienceToggle" type="checkbox" /> Join live streams</label>
+          <p id="audienceStatus" class="hint" role="status"></p>
+          <ul id="audienceList" class="audience-list"></ul>
+        </div>
       </section>
     </div>
   </div>
